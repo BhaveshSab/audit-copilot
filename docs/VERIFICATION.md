@@ -84,6 +84,27 @@ Checks run from the imported root:
 - Standalone review UI production build: **passed**.
 - Fixture evaluator: **30 cases × 3 variants, 40 retrieval queries, 10 refusal questions**. Mean synthetic fixture retrieval recall@5 **0.7625**. Single / multi / no-retrieval accuracy: **0.1333 / 0.1333 / 0.0**; macro-F1: **0.0336 / 0.0336 / 0.0**. Single / multi citation-existence precision: **1.0 / 1.0**; labelled-citation relevance precision: **0.80 / 0.8333**. Refused **0/10** unknown questions. These results are engineering-fixture output only, not live model-quality evidence; poor results are retained.
 - Live provider usage: **none**. `OPENAI_API_KEY` and `GEMINI_API_KEY` were not present in the private process environment. No generation or embedding request was made. OpenAI live generation/embedding verification is **BLOCKED**; Gemini live verification is **BLOCKED**. No API usage or API cost was incurred/recorded; the cost of a future full paid evaluation remains **unknown** pending provider usage and complete verified pricing.
-- The companion AssetFlow patch was **not applied**: no actual AssetFlow checkout was available to compare with its declared patch base. No migration, deployment, or production change occurred.
+- At the time of this first transfer check, the companion AssetFlow patch was **not yet applied** because no checkout was available. A later follow-up below records the actual checkout review and isolated integration run. No production migration, deployment, or production change occurred.
 
-The full paid evaluation remains pending explicit approval of a maximum spend. Before running it, configure provider credentials privately and supply the actual AssetFlow checkout/branch if integration review is requested. The only branch present in the Audit Copilot remote at inspection was `main`; no merge or deployment was performed.
+The full paid evaluation remains pending execution; no live provider call was made because credentials were absent. A maximum full-evaluation spend of **USD 1** was subsequently approved, but the run remains blocked until private provider/database configuration is available. The only branch present in the Audit Copilot remote at initial inspection was `main`; no merge or deployment was performed.
+
+
+## AssetFlow companion follow-up (2026-11-15)
+
+Reviewed `https://github.com/BhaveshSab/assetflow`, branch `arena/595baf83-assetflow`, actual checked-out head `705db9a2e4d58f4775b09af1661146d53d667a6a`. The checkout was clean before review. Declared patch base `e3b214055c58d14f7daec678dbcfa1393bef397e` was present in history; the branch had substantial subsequent infrastructure work, but `git apply --check` succeeded and no pre-existing local edits were overwritten. The companion patch is now applied only on a separate local branch, `feature/audit-copilot-integration`; the original branch remains untouched.
+
+Two current-tree integration issues were corrected before acceptance:
+
+1. The companion migration was dated `20261022000000`, earlier than existing current migrations through `20261110090000`. It was moved forward to `20261115120000_copilot_decisions` so a fresh deployment applies it in sequence.
+2. The proposed AssetFlow workflow assumed the standalone service existed inside the AssetFlow checkout, but it is published separately. It now checks out the service repository at tested commit `f4d7f0d155321b2eb9ccb77bf155a5811c124d27` into a separate workspace path and uses paths consistent with both checkouts. This CI has not run remotely; the source commit and AssetFlow branch still need authenticated pushes.
+
+Executed against this actual AssetFlow checkout with local disposable test state only:
+
+- AssetFlow backend TypeScript build: **passed**.
+- AssetFlow frontend production build: **passed**.
+- Copilot panel tests: **3 passed**.
+- Copilot decision API E2E: **7 passed** (the synthetic activity-failure error in test output is an intentional rollback case).
+- Cross-service integration via real Nest API + in-memory PostgreSQL-WASM/pgvector + official MCP stdio: **passed** for scoped reads, grounded proposal, human approval, and idempotent retry. The LLM remains a fixture; this is not live-provider evidence.
+- Audit Copilot Python tests: **29 passed**; Ruff: **passed**; review UI build: **passed**; fixture evaluation rerun: engineering-only, same poor results described above.
+
+No production migration, deployment, remote CI run, provider API call, or paid live evaluation occurred. The full evaluation cap approved later is USD 1, but OpenAI credentials and a dedicated non-production embedding database are still absent from the private environment, so even the bounded live smoke remains blocked. No API usage was recorded; live-evaluation costs are unknown.
