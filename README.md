@@ -100,7 +100,7 @@ python -m pytest -q
 python -m audit_copilot.evaluate --mode fixture
 ```
 
-`artifacts/evaluation.json` includes per-class precision/recall/F1, confusion matrices, citation existence/relevance metrics, retrieval recall@5, refusal outcomes, per-variant latency and traces. It is visibly labelled **ENGINEERING FIXTURE HARNESS ONLY; NOT MODEL QUALITY**. The fixed demo model performs poorly on the gold set by design; the runner does not turn that into a positive model claim. Do not quote those scores as RAG/LLM quality.
+`artifacts/evaluation.json` includes per-class precision/recall/F1, confusion matrices, citation existence/relevance metrics, retrieval recall@5, refusal outcomes, per-variant latency and traces. It is visibly labelled **ENGINEERING FIXTURE HARNESS ONLY; NOT MODEL QUALITY**. The fixed demo model performs poorly on the gold set by design; the runner does not turn that into a positive model claim. Do not quote those scores as RAG/LLM quality. The 30 synthetic claim/citation pairs in `evals/citation_support.json` have manually assigned support labels for engineering measurement; they have not been independently reviewed by auditors or policy owners.
 
 ### Full integration: actual AssetFlow + actual pgvector + official MCP
 
