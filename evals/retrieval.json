@@ -9,7 +9,12 @@
       "AF-07.4",
       "AF-07.5",
       "AF-07.6"
-    ]
+    ],
+    "policy_context": {
+      "department": "finance",
+      "jurisdiction": "IN-RJ",
+      "audit_date": "2026-01-01"
+    }
   },
   {
     "id": "query-02",
@@ -21,7 +26,12 @@
       "AF-01.4",
       "AF-01.5",
       "AF-01.6"
-    ]
+    ],
+    "policy_context": {
+      "department": "finance",
+      "jurisdiction": "IN-RJ",
+      "audit_date": "2026-01-01"
+    }
   },
   {
     "id": "query-03",
@@ -33,7 +43,12 @@
       "AF-02.4",
       "AF-02.5",
       "AF-02.6"
-    ]
+    ],
+    "policy_context": {
+      "department": "finance",
+      "jurisdiction": "IN-RJ",
+      "audit_date": "2026-01-01"
+    }
   },
   {
     "id": "query-04",
@@ -45,7 +60,12 @@
       "AF-03.4",
       "AF-03.5",
       "AF-03.6"
-    ]
+    ],
+    "policy_context": {
+      "department": "finance",
+      "jurisdiction": "IN-RJ",
+      "audit_date": "2026-01-01"
+    }
   },
   {
     "id": "query-05",
@@ -57,7 +77,12 @@
       "AF-04.4",
       "AF-04.5",
       "AF-04.6"
-    ]
+    ],
+    "policy_context": {
+      "department": "finance",
+      "jurisdiction": "IN-RJ",
+      "audit_date": "2026-01-01"
+    }
   },
   {
     "id": "query-06",
@@ -69,7 +94,12 @@
       "AF-05.4",
       "AF-05.5",
       "AF-05.6"
-    ]
+    ],
+    "policy_context": {
+      "department": "finance",
+      "jurisdiction": "IN-RJ",
+      "audit_date": "2026-01-01"
+    }
   },
   {
     "id": "query-07",
@@ -81,7 +111,12 @@
       "AF-06.4",
       "AF-06.5",
       "AF-06.6"
-    ]
+    ],
+    "policy_context": {
+      "department": "finance",
+      "jurisdiction": "IN-RJ",
+      "audit_date": "2026-01-01"
+    }
   },
   {
     "id": "query-08",
@@ -93,7 +128,12 @@
       "AF-07.4",
       "AF-07.5",
       "AF-07.6"
-    ]
+    ],
+    "policy_context": {
+      "department": "finance",
+      "jurisdiction": "IN-RJ",
+      "audit_date": "2026-01-01"
+    }
   },
   {
     "id": "query-09",
@@ -105,7 +145,12 @@
       "AF-01.4",
       "AF-01.5",
       "AF-01.6"
-    ]
+    ],
+    "policy_context": {
+      "department": "finance",
+      "jurisdiction": "IN-RJ",
+      "audit_date": "2026-01-01"
+    }
   },
   {
     "id": "query-10",
@@ -117,7 +162,12 @@
       "AF-02.4",
       "AF-02.5",
       "AF-02.6"
-    ]
+    ],
+    "policy_context": {
+      "department": "finance",
+      "jurisdiction": "IN-RJ",
+      "audit_date": "2026-01-01"
+    }
   },
   {
     "id": "query-11",
@@ -129,7 +179,12 @@
       "AF-03.4",
       "AF-03.5",
       "AF-03.6"
-    ]
+    ],
+    "policy_context": {
+      "department": "finance",
+      "jurisdiction": "IN-RJ",
+      "audit_date": "2026-01-01"
+    }
   },
   {
     "id": "query-12",
@@ -141,7 +196,12 @@
       "AF-04.4",
       "AF-04.5",
       "AF-04.6"
-    ]
+    ],
+    "policy_context": {
+      "department": "finance",
+      "jurisdiction": "IN-RJ",
+      "audit_date": "2026-01-01"
+    }
   },
   {
     "id": "query-13",
@@ -153,7 +213,12 @@
       "AF-05.4",
       "AF-05.5",
       "AF-05.6"
-    ]
+    ],
+    "policy_context": {
+      "department": "finance",
+      "jurisdiction": "IN-RJ",
+      "audit_date": "2026-01-01"
+    }
   },
   {
     "id": "query-14",
@@ -165,7 +230,12 @@
       "AF-06.4",
       "AF-06.5",
       "AF-06.6"
-    ]
+    ],
+    "policy_context": {
+      "department": "finance",
+      "jurisdiction": "IN-RJ",
+      "audit_date": "2026-01-01"
+    }
   },
   {
     "id": "query-15",
@@ -177,7 +247,12 @@
       "AF-07.4",
       "AF-07.5",
       "AF-07.6"
-    ]
+    ],
+    "policy_context": {
+      "department": "finance",
+      "jurisdiction": "IN-RJ",
+      "audit_date": "2026-01-01"
+    }
   },
   {
     "id": "query-16",
@@ -189,7 +264,12 @@
       "AF-01.4",
       "AF-01.5",
       "AF-01.6"
-    ]
+    ],
+    "policy_context": {
+      "department": "finance",
+      "jurisdiction": "IN-RJ",
+      "audit_date": "2026-01-01"
+    }
   },
   {
     "id": "query-17",
@@ -201,7 +281,12 @@
       "AF-02.4",
       "AF-02.5",
       "AF-02.6"
-    ]
+    ],
+    "policy_context": {
+      "department": "finance",
+      "jurisdiction": "IN-RJ",
+      "audit_date": "2026-01-01"
+    }
   },
   {
     "id": "query-18",
@@ -213,7 +298,12 @@
       "AF-03.4",
       "AF-03.5",
       "AF-03.6"
-    ]
+    ],
+    "policy_context": {
+      "department": "finance",
+      "jurisdiction": "IN-RJ",
+      "audit_date": "2026-01-01"
+    }
   },
   {
     "id": "query-19",
@@ -225,7 +315,12 @@
       "AF-04.4",
       "AF-04.5",
       "AF-04.6"
-    ]
+    ],
+    "policy_context": {
+      "department": "finance",
+      "jurisdiction": "IN-RJ",
+      "audit_date": "2026-01-01"
+    }
   },
   {
     "id": "query-20",
@@ -237,7 +332,12 @@
       "AF-05.4",
       "AF-05.5",
       "AF-05.6"
-    ]
+    ],
+    "policy_context": {
+      "department": "finance",
+      "jurisdiction": "IN-RJ",
+      "audit_date": "2026-01-01"
+    }
   },
   {
     "id": "query-21",
@@ -249,7 +349,12 @@
       "AF-06.4",
       "AF-06.5",
       "AF-06.6"
-    ]
+    ],
+    "policy_context": {
+      "department": "finance",
+      "jurisdiction": "IN-RJ",
+      "audit_date": "2026-01-01"
+    }
   },
   {
     "id": "query-22",
@@ -261,7 +366,12 @@
       "AF-07.4",
       "AF-07.5",
       "AF-07.6"
-    ]
+    ],
+    "policy_context": {
+      "department": "finance",
+      "jurisdiction": "IN-RJ",
+      "audit_date": "2026-01-01"
+    }
   },
   {
     "id": "query-23",
@@ -273,7 +383,12 @@
       "AF-01.4",
       "AF-01.5",
       "AF-01.6"
-    ]
+    ],
+    "policy_context": {
+      "department": "finance",
+      "jurisdiction": "IN-RJ",
+      "audit_date": "2026-01-01"
+    }
   },
   {
     "id": "query-24",
@@ -285,7 +400,12 @@
       "AF-02.4",
       "AF-02.5",
       "AF-02.6"
-    ]
+    ],
+    "policy_context": {
+      "department": "finance",
+      "jurisdiction": "IN-RJ",
+      "audit_date": "2026-01-01"
+    }
   },
   {
     "id": "query-25",
@@ -297,7 +417,12 @@
       "AF-03.4",
       "AF-03.5",
       "AF-03.6"
-    ]
+    ],
+    "policy_context": {
+      "department": "finance",
+      "jurisdiction": "IN-RJ",
+      "audit_date": "2026-01-01"
+    }
   },
   {
     "id": "query-26",
@@ -309,7 +434,12 @@
       "AF-04.4",
       "AF-04.5",
       "AF-04.6"
-    ]
+    ],
+    "policy_context": {
+      "department": "finance",
+      "jurisdiction": "IN-RJ",
+      "audit_date": "2026-01-01"
+    }
   },
   {
     "id": "query-27",
@@ -321,7 +451,12 @@
       "AF-05.4",
       "AF-05.5",
       "AF-05.6"
-    ]
+    ],
+    "policy_context": {
+      "department": "finance",
+      "jurisdiction": "IN-RJ",
+      "audit_date": "2026-01-01"
+    }
   },
   {
     "id": "query-28",
@@ -333,7 +468,12 @@
       "AF-06.4",
       "AF-06.5",
       "AF-06.6"
-    ]
+    ],
+    "policy_context": {
+      "department": "finance",
+      "jurisdiction": "IN-RJ",
+      "audit_date": "2026-01-01"
+    }
   },
   {
     "id": "query-29",
@@ -345,7 +485,12 @@
       "AF-07.4",
       "AF-07.5",
       "AF-07.6"
-    ]
+    ],
+    "policy_context": {
+      "department": "finance",
+      "jurisdiction": "IN-RJ",
+      "audit_date": "2026-01-01"
+    }
   },
   {
     "id": "query-30",
@@ -357,7 +502,12 @@
       "AF-01.4",
       "AF-01.5",
       "AF-01.6"
-    ]
+    ],
+    "policy_context": {
+      "department": "finance",
+      "jurisdiction": "IN-RJ",
+      "audit_date": "2026-01-01"
+    }
   },
   {
     "id": "query-31",
@@ -369,7 +519,12 @@
       "AF-02.4",
       "AF-02.5",
       "AF-02.6"
-    ]
+    ],
+    "policy_context": {
+      "department": "finance",
+      "jurisdiction": "IN-RJ",
+      "audit_date": "2026-01-01"
+    }
   },
   {
     "id": "query-32",
@@ -381,7 +536,12 @@
       "AF-03.4",
       "AF-03.5",
       "AF-03.6"
-    ]
+    ],
+    "policy_context": {
+      "department": "finance",
+      "jurisdiction": "IN-RJ",
+      "audit_date": "2026-01-01"
+    }
   },
   {
     "id": "query-33",
@@ -393,7 +553,12 @@
       "AF-04.4",
       "AF-04.5",
       "AF-04.6"
-    ]
+    ],
+    "policy_context": {
+      "department": "finance",
+      "jurisdiction": "IN-RJ",
+      "audit_date": "2026-01-01"
+    }
   },
   {
     "id": "query-34",
@@ -405,7 +570,12 @@
       "AF-05.4",
       "AF-05.5",
       "AF-05.6"
-    ]
+    ],
+    "policy_context": {
+      "department": "finance",
+      "jurisdiction": "IN-RJ",
+      "audit_date": "2026-01-01"
+    }
   },
   {
     "id": "query-35",
@@ -417,7 +587,12 @@
       "AF-06.4",
       "AF-06.5",
       "AF-06.6"
-    ]
+    ],
+    "policy_context": {
+      "department": "finance",
+      "jurisdiction": "IN-RJ",
+      "audit_date": "2026-01-01"
+    }
   },
   {
     "id": "query-36",
@@ -429,7 +604,12 @@
       "AF-07.4",
       "AF-07.5",
       "AF-07.6"
-    ]
+    ],
+    "policy_context": {
+      "department": "finance",
+      "jurisdiction": "IN-RJ",
+      "audit_date": "2026-01-01"
+    }
   },
   {
     "id": "query-37",
@@ -441,7 +621,12 @@
       "AF-01.4",
       "AF-01.5",
       "AF-01.6"
-    ]
+    ],
+    "policy_context": {
+      "department": "finance",
+      "jurisdiction": "IN-RJ",
+      "audit_date": "2026-01-01"
+    }
   },
   {
     "id": "query-38",
@@ -453,7 +638,12 @@
       "AF-02.4",
       "AF-02.5",
       "AF-02.6"
-    ]
+    ],
+    "policy_context": {
+      "department": "finance",
+      "jurisdiction": "IN-RJ",
+      "audit_date": "2026-01-01"
+    }
   },
   {
     "id": "query-39",
@@ -465,7 +655,12 @@
       "AF-03.4",
       "AF-03.5",
       "AF-03.6"
-    ]
+    ],
+    "policy_context": {
+      "department": "finance",
+      "jurisdiction": "IN-RJ",
+      "audit_date": "2026-01-01"
+    }
   },
   {
     "id": "query-40",
@@ -477,6 +672,11 @@
       "AF-04.4",
       "AF-04.5",
       "AF-04.6"
-    ]
+    ],
+    "policy_context": {
+      "department": "finance",
+      "jurisdiction": "IN-RJ",
+      "audit_date": "2026-01-01"
+    }
   }
 ]

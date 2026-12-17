@@ -17,7 +17,10 @@
         "assetId": "asset-01",
         "result": "VERIFIED",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Authorized physical observation recorded"
+        "notes": "Authorized physical observation recorded",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-01",
@@ -63,7 +66,10 @@
         "assetId": "asset-02",
         "result": "VERIFIED",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Authorized physical observation recorded"
+        "notes": "Authorized physical observation recorded",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-02",
@@ -109,7 +115,10 @@
         "assetId": "asset-03",
         "result": "VERIFIED",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Authorized physical observation recorded"
+        "notes": "Authorized physical observation recorded",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-03",
@@ -155,7 +164,10 @@
         "assetId": "asset-04",
         "result": "VERIFIED",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Authorized physical observation recorded"
+        "notes": "Authorized physical observation recorded",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-04",
@@ -201,7 +213,10 @@
         "assetId": "asset-05",
         "result": "VERIFIED",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Authorized physical observation recorded"
+        "notes": "Authorized physical observation recorded",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-05",
@@ -247,7 +262,10 @@
         "assetId": "asset-06",
         "result": "VERIFIED",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Authorized physical observation recorded"
+        "notes": "Authorized physical observation recorded",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-06",
@@ -293,7 +311,10 @@
         "assetId": "asset-07",
         "result": "VERIFIED",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Authorized physical observation recorded"
+        "notes": "Authorized physical observation recorded",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-07",
@@ -339,7 +360,10 @@
         "assetId": "asset-08",
         "result": "VERIFIED",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Authorized physical observation recorded"
+        "notes": "Authorized physical observation recorded",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-08",
@@ -385,7 +409,10 @@
         "assetId": "asset-09",
         "result": "VERIFIED",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Authorized physical observation recorded"
+        "notes": "Authorized physical observation recorded",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-09",
@@ -431,7 +458,10 @@
         "assetId": "asset-10",
         "result": "VERIFIED",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Authorized physical observation recorded"
+        "notes": "Authorized physical observation recorded",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-10",
@@ -477,7 +507,10 @@
         "assetId": "asset-11",
         "result": "MISSING",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Physical discrepancy requires investigation"
+        "notes": "Physical discrepancy requires investigation",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-11",
@@ -528,7 +561,10 @@
         "assetId": "asset-12",
         "result": "MISSING",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Physical discrepancy requires investigation"
+        "notes": "Physical discrepancy requires investigation",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-12",
@@ -579,7 +615,10 @@
         "assetId": "asset-13",
         "result": "MISSING",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Physical discrepancy requires investigation"
+        "notes": "Physical discrepancy requires investigation",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-13",
@@ -630,7 +669,10 @@
         "assetId": "asset-14",
         "result": "MISSING",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Physical discrepancy requires investigation"
+        "notes": "Physical discrepancy requires investigation",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-14",
@@ -681,7 +723,10 @@
         "assetId": "asset-15",
         "result": "MISSING",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Physical discrepancy requires investigation"
+        "notes": "Physical discrepancy requires investigation",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-15",
@@ -732,7 +777,10 @@
         "assetId": "asset-16",
         "result": "MISSING",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Physical discrepancy requires investigation"
+        "notes": "Physical discrepancy requires investigation",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-16",
@@ -783,7 +831,10 @@
         "assetId": "asset-17",
         "result": "MISSING",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Physical discrepancy requires investigation"
+        "notes": "Physical discrepancy requires investigation",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-17",
@@ -834,7 +885,10 @@
         "assetId": "asset-18",
         "result": "MISSING",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Physical discrepancy requires investigation"
+        "notes": "Physical discrepancy requires investigation",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-18",
@@ -885,7 +939,10 @@
         "assetId": "asset-19",
         "result": "MISSING",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Physical discrepancy requires investigation"
+        "notes": "Physical discrepancy requires investigation",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-19",
@@ -931,7 +988,10 @@
         "assetId": "asset-20",
         "result": "MISSING",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Physical discrepancy requires investigation"
+        "notes": "Physical discrepancy requires investigation",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-20",
@@ -977,7 +1037,10 @@
         "assetId": "asset-21",
         "result": "MISSING",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Physical discrepancy requires investigation"
+        "notes": "Physical discrepancy requires investigation",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-21",
@@ -1023,7 +1086,10 @@
         "assetId": "asset-22",
         "result": "MISSING",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Physical discrepancy requires investigation"
+        "notes": "Physical discrepancy requires investigation",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-22",
@@ -1069,7 +1135,10 @@
         "assetId": "asset-23",
         "result": "MISSING",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Physical discrepancy requires investigation"
+        "notes": "Physical discrepancy requires investigation",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-23",
@@ -1115,7 +1184,10 @@
         "assetId": "asset-24",
         "result": "MISSING",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Physical discrepancy requires investigation"
+        "notes": "Physical discrepancy requires investigation",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-24",
@@ -1161,7 +1233,10 @@
         "assetId": "asset-25",
         "result": "DAMAGED",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Physical discrepancy requires investigation"
+        "notes": "Physical discrepancy requires investigation",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-25",
@@ -1212,7 +1287,10 @@
         "assetId": "asset-26",
         "result": "DAMAGED",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Physical discrepancy requires investigation"
+        "notes": "Physical discrepancy requires investigation",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-26",
@@ -1263,7 +1341,10 @@
         "assetId": "asset-27",
         "result": "DAMAGED",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Physical discrepancy requires investigation"
+        "notes": "Physical discrepancy requires investigation",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-27",
@@ -1314,7 +1395,10 @@
         "assetId": "asset-28",
         "result": "MISSING",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Physical discrepancy requires investigation"
+        "notes": "Physical discrepancy requires investigation",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-28",
@@ -1367,7 +1451,10 @@
         "assetId": "asset-29",
         "result": "MISSING",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Physical discrepancy requires investigation"
+        "notes": "Physical discrepancy requires investigation",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-29",
@@ -1420,7 +1507,10 @@
         "assetId": "asset-30",
         "result": "MISSING",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Physical discrepancy requires investigation"
+        "notes": "Physical discrepancy requires investigation",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-30",
@@ -1468,7 +1558,10 @@
         "assetId": "asset-22",
         "result": "MISSING",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Physical discrepancy requires investigation"
+        "notes": "Physical discrepancy requires investigation",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-22",
@@ -1515,7 +1608,10 @@
         "assetId": "asset-22",
         "result": "MISSING",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Physical discrepancy requires investigation"
+        "notes": "Physical discrepancy requires investigation",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-22",
@@ -1562,7 +1658,10 @@
         "assetId": "asset-22",
         "result": "MISSING",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Physical discrepancy requires investigation"
+        "notes": "Physical discrepancy requires investigation",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-22",
@@ -1609,7 +1708,10 @@
         "assetId": "asset-22",
         "result": "MISSING",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Physical discrepancy requires investigation"
+        "notes": "Physical discrepancy requires investigation",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-22",
@@ -1656,7 +1758,10 @@
         "assetId": "asset-22",
         "result": "MISSING",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Physical discrepancy requires investigation"
+        "notes": "Physical discrepancy requires investigation",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-22",
@@ -1703,7 +1808,10 @@
         "assetId": "asset-36",
         "result": "MISSING",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Physical discrepancy requires investigation"
+        "notes": "Physical discrepancy requires investigation",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-36",
@@ -1745,7 +1853,10 @@
         "assetId": "asset-37",
         "result": "MISSING",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Physical discrepancy requires investigation"
+        "notes": "Physical discrepancy requires investigation",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-37",
@@ -1787,7 +1898,10 @@
         "assetId": "asset-38",
         "result": "MISSING",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Physical discrepancy requires investigation"
+        "notes": "Physical discrepancy requires investigation",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-38",
@@ -1829,7 +1943,10 @@
         "assetId": "asset-39",
         "result": "MISSING",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Physical discrepancy requires investigation"
+        "notes": "Physical discrepancy requires investigation",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-39",
@@ -1871,7 +1988,10 @@
         "assetId": "asset-40",
         "result": "MISSING",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Physical discrepancy requires investigation"
+        "notes": "Physical discrepancy requires investigation",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-40",
@@ -1908,7 +2028,11 @@
       "AF-04.1"
     ],
     "records": {
-      "get_audit_item": {},
+      "get_audit_item": {
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
+      },
       "get_asset": {},
       "get_allocation_history": {
         "items": []
@@ -1933,7 +2057,11 @@
       "AF-04.1"
     ],
     "records": {
-      "get_audit_item": {},
+      "get_audit_item": {
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
+      },
       "get_asset": {},
       "get_allocation_history": {
         "items": []
@@ -1958,7 +2086,11 @@
       "AF-04.1"
     ],
     "records": {
-      "get_audit_item": {},
+      "get_audit_item": {
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
+      },
       "get_asset": {},
       "get_allocation_history": {
         "items": []
@@ -1983,7 +2115,11 @@
       "AF-04.1"
     ],
     "records": {
-      "get_audit_item": {},
+      "get_audit_item": {
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
+      },
       "get_asset": {},
       "get_allocation_history": {
         "items": []
@@ -2008,7 +2144,11 @@
       "AF-04.1"
     ],
     "records": {
-      "get_audit_item": {},
+      "get_audit_item": {
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
+      },
       "get_asset": {},
       "get_allocation_history": {
         "items": []
@@ -2039,7 +2179,10 @@
         "assetId": "asset-46",
         "result": "MISSING",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Physical discrepancy requires investigation"
+        "notes": "Physical discrepancy requires investigation",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-46",
@@ -2088,7 +2231,10 @@
         "assetId": "asset-47",
         "result": "MISSING",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Physical discrepancy requires investigation"
+        "notes": "Physical discrepancy requires investigation",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-47",
@@ -2137,7 +2283,10 @@
         "assetId": "asset-48",
         "result": "MISSING",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Physical discrepancy requires investigation"
+        "notes": "Physical discrepancy requires investigation",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-48",
@@ -2186,7 +2335,10 @@
         "assetId": "asset-49",
         "result": "MISSING",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Physical discrepancy requires investigation"
+        "notes": "Physical discrepancy requires investigation",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-49",
@@ -2235,7 +2387,10 @@
         "assetId": "asset-50",
         "result": "MISSING",
         "updatedAt": "2026-01-01T00:00:00.000Z",
-        "notes": "Physical discrepancy requires investigation"
+        "notes": "Physical discrepancy requires investigation",
+        "department": "finance",
+        "jurisdiction": "IN-RJ",
+        "auditDate": "2026-01-01"
       },
       "get_asset": {
         "id": "asset-50",

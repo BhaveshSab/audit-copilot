@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import json
+import logging
 import math
 import os
 import random
@@ -18,6 +19,7 @@ from .providers import LLM
 from .retrieval import DemoRetrieval, OpenAIEmbedder, PgRetrieval
 
 ROOT = Path(__file__).resolve().parents[1]
+log = logging.getLogger(__name__)
 
 
 class CaseGateway:
@@ -138,16 +140,17 @@ def citation_support_evaluation():
         source = clauses.get(pair["source_id"])
         exists = source is not None and pair["quote"] in source
         verified.append(exists)
-        human.append(bool(pair["human_supported"]))
-        records.append({"id":pair["id"],"citation_verified":exists,"human_supported":bool(pair["human_supported"])})
+        human.append(bool(pair["single_labeller_supported"]))
+        records.append({"id":pair["id"],"citation_verified":exists,"single_labeller_supported":bool(pair["single_labeller_supported"])})
     gold = ["supported" if x else "unsupported" for x in human]
     prediction = ["supported" if x else "unsupported" for x in verified]
     metrics = classification(gold, prediction)
     support = metrics["per_class"].get("supported", {})
     return {
         "pairs": len(pairs),
+        "label_provenance": "synthetic, single labeller",
         "citation_existence_precision": sum(verified) / len(verified) if verified else None,
-        "human_labelled_claim_support": {
+        "synthetic_single_labeller_claim_support": {
             "precision": support.get("precision"),
             "recall": support.get("recall"),
             "f1": support.get("f1"),
@@ -193,19 +196,30 @@ async def evaluate(mode="fixture", limit=None):
     unknown = json.loads((ROOT / "evals/refusals.json").read_text())[:limit]
     retrieval_scores = []
     top_hits = []
+    retrieval_misses = []
     for q in queries:
-        hits = await retriever.search(q["question"])
+        hits, diagnostics = await retriever.search_with_diagnostics(
+            q["question"], policy_context=q.get("policy_context")
+        )
         ids = {c.id for c in hits}
         relevant = set(q["relevant"])
+        missing_ids = sorted(relevant - ids)
         retrieval_scores.append(len(ids & relevant) / len(relevant))
+        if missing_ids:
+            miss = {"id": q["id"], "missing_relevant_ids": missing_ids}
+            retrieval_misses.append(miss)
+            log.warning("evaluation_retrieval_miss query_id=%s missing_ids=%s", q["id"], ",".join(missing_ids))
         top_hits.append(
             {
                 "id": q["id"],
                 "hits": sorted(ids),
+                "missing_relevant_ids": missing_ids,
                 "recall_at_5": retrieval_scores[-1],
                 "relevance_precision_at_5": len(ids & relevant) / len(ids)
                 if ids
                 else 0,
+                "retrieval_diagnostics": diagnostics,
+                "claim_scope": "ENGINEERING FIXTURE HARNESS ONLY; NOT MODEL QUALITY" if mode == "fixture" else "SYNTHETIC LABELLED EVALUATION; NOT REAL AUDITOR VALIDATION",
             }
         )
     variants = {}
@@ -270,6 +284,8 @@ async def evaluate(mode="fixture", limit=None):
         metrics = classification([c["category"] for c in cases], predicted)
         variants[variant] = {
             **metrics,
+            "claim_scope": "ENGINEERING FIXTURE HARNESS ONLY; NOT MODEL QUALITY" if mode == "fixture" else "SYNTHETIC LABELLED EVALUATION; NOT REAL AUDITOR VALIDATION",
+            "fixture_only": mode == "fixture",
             "confidence_interval_95": bootstrap_confidence_intervals(
                 [c["category"] for c in cases], predicted
             ),
@@ -321,8 +337,11 @@ async def evaluate(mode="fixture", limit=None):
         "queries": len(queries),
         "refusal_questions": len(unknown),
         "retrieval": {
+            "claim_scope": "ENGINEERING FIXTURE HARNESS ONLY; NOT MODEL QUALITY" if mode == "fixture" else "SYNTHETIC LABELLED EVALUATION; NOT REAL AUDITOR VALIDATION",
+            "fixture_only": mode == "fixture",
             "mean_recall_at_5": sum(retrieval_scores) / len(retrieval_scores),
             "confidence_interval_95": bootstrap_mean_ci(retrieval_scores),
+            "misses": retrieval_misses,
             "per_query": top_hits,
         },
         "claim_support_evaluation": citation_support_evaluation(),

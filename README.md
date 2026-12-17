@@ -17,7 +17,7 @@ Interpret “phases 2–5” as: **2 retrieval/corpus; 3 evidence/policy agents 
 |---|---|---|
 | Six read tools, official MCP SDK stdio | Yes | Real client/server subprocess round trip; real AssetFlow integration |
 | Delegated JWT / scope / read-only agent tools | Yes, ADMIN/ASSET_MANAGER MVP | Denial, binding, unknown-tool and role tests |
-| 65 policy clauses (5 inactive) | Authored **demo** corpus | Schema/ID checks; not real organizational policy |
+| 65 policy clauses (5 inactive) | Authored **demo** corpus with explicit department, jurisdiction, and effective-date metadata | Schema/ID/applicability tests; not real organizational policy |
 | Hybrid PostgreSQL FTS + pgvector | Yes, reciprocal-rank fusion | Executed on PostgreSQL-WASM with actual pgvector extension and deterministic fixture embeddings |
 | Semantic embeddings | OpenAI adapter | No live paid embedding call made |
 | Separate evidence / policy / adjudicator capabilities | Yes | Source/quote validation, reference-denial, budget and timeout tests |
@@ -73,7 +73,7 @@ A production rollout additionally needs reviewed policies, live-provider accepta
 | Skill / role | Code location | Allowed tools / inputs | Output schema |
 |---|---|---|---|
 | Evidence collection and summary | `audit_copilot/agents.py` (`EvidenceAgent`) | Six allow-listed read-only MCP calls: `get_audit_item`, `get_asset`, `get_allocation_history`, `get_transfers`, `get_maintenance_history`, `get_activity`; bounded branches based on asset state. | `EvidenceReport`: `facts[{evidence_id, quote}]`, `summary`; each source record is separately projected and SHA-256 hashed as `Evidence`. |
-| Policy retrieval and summary | `audit_copilot/agents.py` (`PolicyAgent`); search in `audit_copilot/retrieval.py` | Read-only PostgreSQL FTS/vector retrieval; no AssetFlow/MCP access; inactive clauses and below-threshold hits excluded before model input. | `PolicyReport`: `refs[{clause_id, quote}]`, `summary`; source quotes are verified against retrieved clauses. |
+| Policy retrieval and summary | `audit_copilot/agents.py` (`PolicyAgent`); search in `audit_copilot/retrieval.py` | Read-only PostgreSQL FTS/vector retrieval; no AssetFlow/MCP access; incomplete, wrong-scope, future/expired, inactive, and below-threshold clauses excluded before model input. | `PolicyReport`: `refs[{clause_id, quote}]`, `summary`; source quotes are verified against retrieved clauses. |
 | Finding adjudication | `audit_copilot/agents.py` (`Adjudicator`) | Structured evidence and policy reports only; no tools and no retrieval. | `Finding`: category/result/cause, evidence and policy references, claim list with per-claim citations and support status, confidence/action, structured refusal fields. |
 | Single-agent baseline | `audit_copilot/agents.py` (`investigate_single`) | Same deterministic preflight and read-only evidence/retrieval inputs; used by default (`COPILOT_AGENT_MODE=single`). | Same validated `Finding`/investigation response contract. |
 | MCP tool boundary | `audit_copilot/mcp_server.py` and `audit_copilot/assetflow.py` | The six scoped reads above only. The boundary derives bound asset context from authorized cycle/item IDs; never accepts model URLs/SQL or exposes writes. | Typed MCP tool result dictionaries projected to allow-listed fields; internal response types in `audit_copilot/models.py`. |
@@ -100,7 +100,7 @@ python -m pytest -q
 python -m audit_copilot.evaluate --mode fixture
 ```
 
-`artifacts/evaluation.json` includes per-class precision/recall/F1, confusion matrices, citation existence/relevance metrics, retrieval recall@5, refusal outcomes, per-variant latency and traces. It is visibly labelled **ENGINEERING FIXTURE HARNESS ONLY; NOT MODEL QUALITY**. The fixed demo model performs poorly on the gold set by design; the runner does not turn that into a positive model claim. Do not quote those scores as RAG/LLM quality. The 30 synthetic claim/citation pairs in `evals/citation_support.json` have manually assigned support labels for engineering measurement; they have not been independently reviewed by auditors or policy owners.
+`artifacts/evaluation.json` includes per-class precision/recall/F1, confusion matrices, citation existence/relevance metrics, retrieval recall@5, refusal outcomes, per-variant latency and traces. It is visibly labelled **ENGINEERING FIXTURE HARNESS ONLY; NOT MODEL QUALITY**. The fixed demo model performs poorly on the gold set by design; the runner does not turn that into a positive model claim. Do not quote those scores as RAG/LLM quality. The 30 synthetic claim/citation pairs in `evals/citation_support.json` are labelled **synthetic, single labeller**. `tools/citation_support_relabel.py` and `evals/citation_support_relabel_template.csv` support independent review and agreement reporting; no independent relabel run has been completed. These fixture labels are not auditor- or policy-owner-validated.
 
 ### Full integration: actual AssetFlow + actual pgvector + official MCP
 
@@ -153,4 +153,4 @@ Authored/reviewed policies → PostgreSQL FTS + pgvector → Policy agent
 - Every cited quote must occur in fetched evidence/retrieved clauses. This prevents fabricated source IDs/quotes, not unsupported interpretations of real text.
 - Existing observations are not automatically converted to VERIFIED because a transfer exists.
 
-See [security and limitations](docs/SECURITY.md), [API contract](docs/API.md), and [executed verification](docs/VERIFICATION.md).
+See [skill contracts](docs/skills.md), [rollout checklist (not approved or executed)](docs/rollout.md), [security and limitations](docs/SECURITY.md), [API contract](docs/API.md), and [executed verification](docs/VERIFICATION.md).
