@@ -1,9 +1,9 @@
+"""Unit tests using an in-memory Redis-script model; real Redis tests live in tests/integration."""
+
 import time
 
 import pytest
 
-from audit_copilot.app import create_app
-from audit_copilot.config import Settings
 from audit_copilot.limits import (
     ACQUIRE_SCRIPT,
     RELEASE_SCRIPT,
@@ -15,8 +15,8 @@ from audit_copilot.limits import (
 )
 
 
-class SharedFakeRedis:
-    """Atomic shared fake used to model two independent app instances."""
+class ScriptModelRedis:
+    """Minimal deterministic unit-test double; not an integration substitute."""
 
     def __init__(self):
         self.zsets = {}
@@ -44,7 +44,7 @@ class SharedFakeRedis:
             return int(self.zsets.get(keys[0], {}).pop(argv[0], None) is not None)
         if script == RESERVE_SPEND_SCRIPT:
             key = keys[0]
-            current, requested, cap, _ttl = self.values.get(key, 0), int(argv[0]), int(argv[1]), int(argv[2])
+            current, requested, cap = self.values.get(key, 0), int(argv[0]), int(argv[1])
             if current + requested > cap:
                 return 0
             self.values[key] = current + requested
@@ -57,8 +57,8 @@ class SharedFakeRedis:
         raise AssertionError("Unexpected Redis script")
 
 
-async def test_two_instances_share_concurrency_and_per_user_rate_limits():
-    shared = SharedFakeRedis()
+async def test_concurrency_and_user_rate_limit_script_model():
+    shared = ScriptModelRedis()
     first = RedisLimits(shared, max_concurrent=1, per_user_starts=1, prefix="shared")
     second = RedisLimits(shared, max_concurrent=1, per_user_starts=1, prefix="shared")
     lease = await first.acquire("reviewer-1")
@@ -71,33 +71,8 @@ async def test_two_instances_share_concurrency_and_per_user_rate_limits():
     await second.release("reviewer-2", lease2)
 
 
-async def test_two_app_instances_share_start_limits(tmp_path):
-    from httpx import ASGITransport, AsyncClient
-
-    shared = SharedFakeRedis()
-    first = RedisLimits(shared, max_concurrent=1, per_user_starts=1, prefix="apps")
-    second = RedisLimits(shared, max_concurrent=1, per_user_starts=1, prefix="apps")
-    settings1 = Settings(state_path=str(tmp_path / "first.db"))
-    settings2 = Settings(state_path=str(tmp_path / "second.db"))
-    app1 = create_app(settings1, limits=first)
-    app2 = create_app(settings2, limits=second)
-    payload = {
-        "cycle_id": "demo-cycle",
-        "item_id": "demo-item",
-        "question": "missing asset transfer custody human approval",
-    }
-    async with AsyncClient(transport=ASGITransport(app=app1), base_url="http://one", headers={"Authorization": "Bearer demo"}) as c1:
-        response1 = await c1.post("/api/investigations", json=payload)
-    async with AsyncClient(transport=ASGITransport(app=app2), base_url="http://two", headers={"Authorization": "Bearer demo"}) as c2:
-        response2 = await c2.post("/api/investigations", json=payload)
-    assert response1.status_code == 201
-    assert response2.status_code == 429
-    assert "Per-user" in response2.json()["detail"]
-
-
-async def test_two_instances_share_daily_spend_reservations_and_token_settlement():
-
-    shared = SharedFakeRedis()
+async def test_spend_reservation_and_settlement_script_model():
+    shared = ScriptModelRedis()
     first = RedisLimits(shared, daily_spend_cap_usd=1.0, prefix="spend")
     second = RedisLimits(shared, daily_spend_cap_usd=1.0, prefix="spend")
     reservation = await first.reserve_daily_spend(0.70)
