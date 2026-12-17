@@ -14,15 +14,24 @@ def test_metrics_not_manufactured():
 async def test_full_fixture_eval_is_labelled_and_retains_errors():
     result = await evaluate()
     assert (
-        result["cases"] == 30
+        result["cases"] == 50
         and result["queries"] == 40
         and result["refusal_questions"] == 10
     )
     assert result["mode"] == "fixture"
     assert "NOT MODEL QUALITY" in result["claim_scope"]
     assert set(result["variants"]) == {"single", "multi", "multi_no_retrieval"}
-    assert len(result["traces"]) == 90
+    assert len(result["traces"]) == 150
+    assert result["case_scenarios"]["conflicting_evidence"] == 5
+    assert result["case_scenarios"]["stale_policy_version"] == 5
+    assert result["case_scenarios"]["missing_records"] == 5
+    assert result["case_scenarios"]["prompt_injection_in_record"] == 5
+    assert result["claim_support_evaluation"]["pairs"] == 30
+    assert result["claim_support_evaluation"]["citation_existence_precision"] == 28 / 30
+    assert result["refusal_rate"] == 1.0
     for v in result["variants"].values():
         assert v["total_cost_usd"] is None
         assert 0 <= v["accuracy"] <= 1
         assert "confusion_matrix" in v
+        assert set(v["confidence_interval_95"]) >= {"macro_precision", "macro_recall", "macro_f1"}
+        assert "claim_citation_existence_precision" in v

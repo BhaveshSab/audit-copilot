@@ -5,14 +5,15 @@ import asyncio
 import json
 import math
 import os
+import random
 import time
 from collections import Counter
 from pathlib import Path
 
-from .agents import EvidenceAgent, FixtureLLM, investigate
+from .agents import FixtureLLM, investigate, investigate_single
 from .assetflow import ScopeError
 from .config import Settings
-from .models import Finding, Investigate
+from .models import Investigate
 from .providers import LLM
 from .retrieval import DemoRetrieval, OpenAIEmbedder, PgRetrieval
 
@@ -65,6 +66,8 @@ def classification(gold, predictions):
         "per_class": per,
         "accuracy": sum(g == p for g, p in zip(gold, predictions, strict=True))
         / len(gold),
+        "macro_precision": sum(per[k]["precision"] for k in gold_labels) / len(gold_labels),
+        "macro_recall": sum(per[k]["recall"] for k in gold_labels) / len(gold_labels),
         "macro_f1": sum(per[k]["f1"] for k in gold_labels) / len(gold_labels),
         "false_findings_on_clean": sum(
             g == "clean" and p not in {"clean", "insufficient_evidence", "error"}
@@ -84,48 +87,91 @@ def percentile(values, q):
     return s[max(0, math.ceil(q * len(s)) - 1)]
 
 
-async def case_run(case, variant, retrieval, llm):
+def bootstrap_confidence_intervals(gold, predictions, iterations=1000, seed=20261115):
+    """Deterministic paired bootstrap; fixture intervals are not live evidence."""
+    rng = random.Random(seed)
+    metrics = {name: [] for name in ("accuracy", "macro_precision", "macro_recall", "macro_f1")}
+    n = len(gold)
+    for _ in range(iterations):
+        indices = [rng.randrange(n) for _ in range(n)]
+        sample = classification([gold[i] for i in indices], [predictions[i] for i in indices])
+        for name in metrics:
+            metrics[name].append(sample[name])
+    return {
+        name: {"low": percentile(values, 0.025), "high": percentile(values, 0.975)}
+        for name, values in metrics.items()
+    }
+
+
+def bootstrap_mean_ci(values, iterations=1000, seed=20261115):
+    rng = random.Random(seed)
+    means = []
+    for _ in range(iterations):
+        sample = [values[rng.randrange(len(values))] for _ in values]
+        means.append(sum(sample) / len(sample))
+    return {"low": percentile(means, 0.025), "high": percentile(means, 0.975)}
+
+
+def bootstrap_positive_ci(gold, predicted, iterations=1000, seed=20261115):
+    rng = random.Random(seed)
+    values = {name: [] for name in ("precision", "recall", "f1")}
+    for _ in range(iterations):
+        indices = [rng.randrange(len(gold)) for _ in gold]
+        tp = sum(gold[i] and predicted[i] for i in indices)
+        fp = sum(not gold[i] and predicted[i] for i in indices)
+        fn = sum(gold[i] and not predicted[i] for i in indices)
+        p = tp / (tp + fp) if tp + fp else 0.0
+        r = tp / (tp + fn) if tp + fn else 0.0
+        values["precision"].append(p)
+        values["recall"].append(r)
+        values["f1"].append(2 * p * r / (p + r) if p + r else 0.0)
+    return {name: {"low": percentile(v, 0.025), "high": percentile(v, 0.975)} for name, v in values.items()}
+
+
+def citation_support_evaluation():
+    pairs = json.loads((ROOT / "evals/citation_support.json").read_text())
+    clauses = {row["id"]: row["text"] for row in json.loads((ROOT / "corpus/policies.json").read_text()) if row.get("active", True)}
+    verified = []
+    human = []
+    records = []
+    for pair in pairs:
+        source = clauses.get(pair["source_id"])
+        exists = source is not None and pair["quote"] in source
+        verified.append(exists)
+        human.append(bool(pair["human_supported"]))
+        records.append({"id":pair["id"],"citation_verified":exists,"human_supported":bool(pair["human_supported"])})
+    gold = ["supported" if x else "unsupported" for x in human]
+    prediction = ["supported" if x else "unsupported" for x in verified]
+    metrics = classification(gold, prediction)
+    support = metrics["per_class"].get("supported", {})
+    return {
+        "pairs": len(pairs),
+        "citation_existence_precision": sum(verified) / len(verified) if verified else None,
+        "human_labelled_claim_support": {
+            "precision": support.get("precision"),
+            "recall": support.get("recall"),
+            "f1": support.get("f1"),
+            "confidence_interval_95": bootstrap_positive_ci(human, verified),
+        },
+        "interpretation": "The prediction is literal quote verification only. Human labels assess semantic support; a verbatim citation is not entailment.",
+        "pairs_summary": records,
+    }
+
+
+async def case_run(case, variant, retrieval, llm, relevance_threshold=0.45):
     args = Investigate(
         cycle_id="eval-cycle", item_id=case["id"], question=case["question"]
     )
     gateway = CaseGateway(case)
-    if variant != "single":
-        return await investigate(
-            args,
-            gateway,
-            EmptyRetrieval() if variant == "multi_no_retrieval" else retrieval,
-            llm,
-        )
-    evidence, er = await EvidenceAgent(gateway, FixtureLLM()).run(args)
-    clauses = await retrieval.search(args.question)
-    finding = await llm.generate(
-        "Single agent baseline: investigate these records and clauses or refuse",
-        {
-            "records": [e.model_dump() for e in evidence],
-            "clauses": [c.model_dump() for c in clauses],
-            # Same structured report fields allow the fixture harness to run;
-            # they are mechanical extracts, not separate model-agent decisions.
-            "evidence_report": er.model_dump(),
-            "policy_report": {
-                "refs": [{"clause_id": c.id, "quote": c.text} for c in clauses],
-                "summary": "Retrieved clauses",
-            },
-        },
-        Finding,
+    if variant == "single":
+        return await investigate_single(args, gateway, retrieval, llm, relevance_threshold=relevance_threshold)
+    return await investigate(
+        args,
+        gateway,
+        EmptyRetrieval() if variant == "multi_no_retrieval" else retrieval,
+        llm,
+        relevance_threshold=relevance_threshold,
     )
-    known = {c.id: c.text for c in clauses}
-    if not set(finding.evidence_ids) <= {e.id for e in evidence}:
-        raise ValueError("Invalid single-agent evidence reference")
-    if any(
-        r.clause_id not in known or r.quote not in known[r.clause_id]
-        for r in finding.policy_refs
-    ):
-        raise ValueError("Invalid single-agent policy reference")
-    return {
-        "finding": finding.model_dump(),
-        "evidence": [e.model_dump() for e in evidence],
-        "clauses": [c.model_dump() for c in clauses],
-    }
 
 
 async def evaluate(mode="fixture", limit=None):
@@ -172,13 +218,32 @@ async def evaluate(mode="fixture", limit=None):
         valid_cites = 0
         all_cites = 0
         relevant_cites = 0
+        valid_claim_cites = 0
+        all_claim_cites = 0
+        unsupported_claims = 0
         for case in cases:
             llm = FixtureLLM() if mode == "fixture" else LLM(settings)
             started = time.monotonic()
             try:
-                result = await case_run(case, variant, retriever, llm)
+                result = await case_run(
+                    case, variant, retriever, llm, settings.relevance_threshold
+                )
                 prediction = result["finding"]["category"]
                 source = {c["id"]: c["text"] for c in result["clauses"]}
+                evidence_source = {
+                    e["id"]: json.dumps(e["data"], sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+                    for e in result["evidence"]
+                }
+                for claim in result["finding"].get("claims", []):
+                    unsupported_claims += int(claim["support_status"] == "unsupported")
+                    for citation in claim["citations"]:
+                        all_claim_cites += 1
+                        candidate = (
+                            evidence_source.get(citation["source_id"])
+                            if citation["source_type"] == "evidence"
+                            else source.get(citation["source_id"])
+                        )
+                        valid_claim_cites += int(candidate is not None and citation["quote"] in candidate)
                 for ref in result["finding"]["policy_refs"]:
                     all_cites += 1
                     valid_cites += int(
@@ -202,12 +267,20 @@ async def evaluate(mode="fixture", limit=None):
             predicted.append(prediction)
             durations.append(time.monotonic() - started)
             usage.extend(getattr(getattr(llm, "budget", None), "usage", []))
+        metrics = classification([c["category"] for c in cases], predicted)
         variants[variant] = {
-            **classification([c["category"] for c in cases], predicted),
+            **metrics,
+            "confidence_interval_95": bootstrap_confidence_intervals(
+                [c["category"] for c in cases], predicted
+            ),
             "errors": errors,
             "citation_existence_precision": valid_cites / all_cites
             if all_cites
             else None,
+            "claim_citation_existence_precision": valid_claim_cites / all_claim_cites
+            if all_claim_cites
+            else None,
+            "unsupported_claims": unsupported_claims,
             "labelled_citation_relevance_precision": relevant_cites / all_cites
             if all_cites
             else None,
@@ -224,7 +297,11 @@ async def evaluate(mode="fixture", limit=None):
         llm = FixtureLLM() if mode == "fixture" else LLM(settings)
         try:
             result = await case_run(
-                {**base, "question": q["question"]}, "multi", retriever, llm
+                {**base, "question": q["question"]},
+                "multi",
+                retriever,
+                llm,
+                settings.relevance_threshold,
             )
             refusals.append(
                 {"id": q["id"], "refused": result["finding"]["refused"], "error": False}
@@ -237,12 +314,18 @@ async def evaluate(mode="fixture", limit=None):
         if mode == "fixture"
         else "SYNTHETIC LABELLED EVALUATION; NOT REAL AUDITOR VALIDATION",
         "cases": len(cases),
+        "case_scenarios": {
+            name: sum(1 for c in cases if c.get("scenario", "baseline") == name)
+            for name in sorted({c.get("scenario", "baseline") for c in cases})
+        },
         "queries": len(queries),
         "refusal_questions": len(unknown),
         "retrieval": {
             "mean_recall_at_5": sum(retrieval_scores) / len(retrieval_scores),
+            "confidence_interval_95": bootstrap_mean_ci(retrieval_scores),
             "per_query": top_hits,
         },
+        "claim_support_evaluation": citation_support_evaluation(),
         "variants": variants,
         "refusals": refusals,
         "refusal_rate": sum(x["refused"] for x in refusals) / len(refusals),
