@@ -7,11 +7,13 @@ Evidence-grounded audit investigations with **official MCP**, **PostgreSQL full-
 - **Implemented locally:** refusal gate, claim-level verbatim citation verification, 50 synthetic evaluation cases, digest-based stale-evidence checks, Redis-backed concurrency/rate limits and daily spend reservations, input-field allow-listing, and review UI support.
 - **Tested with fixtures:** see `docs/VERIFICATION.md` and the current run notes below. Fixture evaluations are engineering-only, not model-quality evidence.
 - **Not live-tested:** no live generation/embedding, distributed Redis service, production provider pricing, or real-policy adjudication has been verified.
-- **Not deployed or pushed:** backend, evaluation, UI, and documentation changes are committed locally; nothing has been pushed or deployed. No production migration or live model charge was performed.
+- **Not deployed:** no production deployment and no staging/production migration occurred. No live model charge was performed. Tested follow-up commits were pushed to the repository only after review; AssetFlow companion changes remain uncommitted locally in this session.
 
 This service was built in `assetflow/audit-copilot/` on the existing Arena branch. AssetFlow's companion changes remain in the separate current AssetFlow working tree. No production migration or LLM charge was performed.
 
 Interpret “phases 2–5” as: **2 retrieval/corpus; 3 evidence/policy agents + orchestration; 4 adjudication + human review; 5 evaluation/ablation**. The phase-1 MCP boundary and delivery/CI essentials are included too. These are not the earlier EC2 capacity-test stages.
+
+**Fixture-only caveat:** Every verification result in the table below is a local engineering check using synthetic fixtures. It is **not** live-model-quality evidence.
 
 | Capability | Implemented | Verification |
 |---|---|---|
@@ -153,4 +155,4 @@ Authored/reviewed policies → PostgreSQL FTS + pgvector → Policy agent
 - Every cited quote must occur in fetched evidence/retrieved clauses. This prevents fabricated source IDs/quotes, not unsupported interpretations of real text.
 - Existing observations are not automatically converted to VERIFIED because a transfer exists.
 
-See [skill contracts](docs/skills.md), [rollout checklist (not approved or executed)](docs/rollout.md), [security and limitations](docs/SECURITY.md), [API contract](docs/API.md), and [executed verification](docs/VERIFICATION.md).
+See [skill contracts](docs/skills.md), [rollout checklist (not approved or executed)](docs/rollout.md), [security and limitations](docs/SECURITY.md), [API contract](docs/API.md), [executed verification](docs/VERIFICATION.md), and [local demo guide](docs/DEMO.md).

@@ -8,6 +8,8 @@ Local source implementation on AssetFlow branch `arena/595baf83-assetflow`, chec
 
 ## Results actually executed
 
+> **Fixture-only caveat:** All results in this historical table are local engineering checks with synthetic fixtures, not live-model-quality evidence.
+
 | Check | Result | What it proves |
 |---|---|---|
 | Python safety/HTTP/MCP/provider-contract/evaluation tests | **29 passed** | Auth, scope, source provenance, refusal schema, budgets, failure paths, human review/retry and fixture runner |
@@ -127,3 +129,33 @@ The separate 30-pair synthetic claim-support label set (manually labelled for th
 Redis Lua code is wired into live app concurrency/rate limits and token-usage spend reservations. Two independent app instances were tested against a shared atomic test double, including shared per-user start limit and shared spend reservation/settlement. **No real Redis server, provider pricing, or live model was tested.** Live mode fails closed without Redis and verified prices. This remains a locally implemented control, not a production-validated or invoice-guaranteed cap.
 
 No production migration, deployment, or remote push occurred. Scoped local commits are `52f1fdf` (backend safety/limits), `985ecb1` (evaluation), `ce7f3ea` (standalone review UI) on Audit Copilot `main`, and `f5ad2d2` (AssetFlow UI only) on `feature/audit-copilot-integration`. Documentation is committed locally as `af174ab`. The pre-existing modified AssetFlow infra files remain untouched and unstaged.
+
+## Current workspace verification (2026-12-17)
+
+This session re-inspected a fresh Windows workspace. The assigned `/home/user/...` paths did not exist, so both repositories were cloned into the workspace from GitHub. Audit Copilot `main` matched `16879d4`; AssetFlow `main` was `60565e0`. The existing Audit Copilot companion patch was applied to a **local, uncommitted** AssetFlow branch `feature/audit-copilot-integration`, with local optional cycle-jurisdiction schema/DTO/migration additions and a Windows test-harness listen adjustment. No AssetFlow change was committed or pushed, and no migration was applied to staging or production.
+
+### Executed engineering checks
+
+All results below are deterministic/synthetic engineering checks only. **No result is live-model-quality evidence.**
+
+- Audit Copilot Python suite: `.venv/Scripts/python.exe -m pytest tests -q -rs` -> **67 passed, 3 skipped**. The 3 skipped tests are the real-Redis integration tests; Docker Compose and Redis are not installed in this workspace.
+- Audit Copilot lint: `.venv/Scripts/python.exe -m ruff check audit_copilot tests tools` -> **passed**.
+- Audit Copilot review UI: `npm ci --prefix ui && npm run build --prefix ui` -> **passed**.
+- Fixture evaluation: `.venv/Scripts/python.exe -m audit_copilot.evaluate` -> **50 synthetic cases, 40 retrieval queries, 10 refusal questions, 40 retrieval misses logged, refusal rate 1.0**. Mean fixture retrieval recall@5 **0.7625** (bootstrap 95% CI 0.7042–0.8083); single and multi fixture accuracy **0.38** (95% CI 0.24–0.52), macro-F1 **0.1506** (95% CI 0.1321–0.1857); multi/no-retrieval accuracy **0.30**, macro-F1 **0.0577**. The report keeps the label **ENGINEERING FIXTURE HARNESS ONLY; NOT MODEL QUALITY**.
+- Citation-support provenance: 30 pairs, all marked `synthetic, single labeller`; citation-existence precision **28/30 (0.9333)**. The relabel template/agreement unit test passed with a generated test CSV; no independent relabelling was run because no second independent labeller exists.
+- Policy applicability/role tests: 16 focused tests passed covering department, jurisdiction, effective dates, missing context/metadata, future/expired/wrong-scope exclusion logging, bounded role contracts, and single-agent default. No reranker was added.
+- Disposable integration probe after fixes: **PASS** — `PASS: investigation, grounded citations, refusal, human application and retry against real API/database` and `PASS: real AssetFlow API + official MCP stdio + PostgreSQL FTS/pgvector + review/idempotent retry. LLM output is FIXTURE, not live.` The probe now asserts delegated identity/role, open cycle, auditor assignment, IDs, API response shape, and department/jurisdiction/audit-date projection.
+- AssetFlow: `npm run prisma:generate --prefix backend` -> **passed**; `npm run build --prefix backend` -> **passed**; targeted `copilot.e2e-spec.ts` -> **7 passed**; `audits.e2e-spec.ts` -> **8 passed**; frontend `npm test -- --run` -> **112 passed, 18 files**; focused `AuditCopilotPanel.spec.tsx` -> **3 passed**; `npm run build` -> **passed**.
+- `git diff --check` -> **passed** for both repositories.
+- Real Redis: **not run**. Docker/Compose and `redis-server` are unavailable here, so shared-instance concurrency/rate limits, spend reserve/settle against a real Redis, restart survival, and Redis-down fail-closed remain covered only by the unit/atomic test-double checks and the skipped integration suite.
+- Live model smoke: **not run**. No private `.env`, provider credential environment variables, non-production pgvector database, or Redis service were configured. No live generation/embedding request was made and no provider cost was incurred.
+
+### Integration probe fixes
+
+1. The live MCP child called full `Settings.env()`, which required `COPILOT_REDIS_URL` even though the child deliberately receives no Redis/database/provider secrets. Every read therefore became `ScopeError`. MCP read configuration now uses `Settings.env(require_runtime_controls=False)` while still validating mode and URL; a regression test covers it.
+2. On Windows, psycopg async requires a selector event loop; the disposable probe sets `WindowsSelectorEventLoopPolicy` there.
+3. SQLite connections in `Store.connect()` are now closed deterministically, fixing Windows temporary-file cleanup.
+4. The probe uses a query grounded in the synthetic corpus for the positive path, keeps the threshold unchanged, and adds a low-relevance refusal path. Diagnostics remain minimal and do not print tokens or full responses.
+5. The disposable runner overrides the ambient `PORT=0` with a valid config port before booting AssetFlow.
+
+See `docs/DEMO.md` for the local 5–7 minute walkthrough.
