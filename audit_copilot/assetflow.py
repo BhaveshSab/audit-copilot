@@ -2,21 +2,46 @@
 
 import hashlib
 import json
-import re
 
 import httpx
 
-from .models import ToolArgs
+from .models import ToolArgs, contains_sensitive_text
 
 TOOLS = {
     "get_audit_item": "Read the in-scope audit item and cycle state.",
-    "get_asset": "Read the item's asset description and state.",
-    "get_allocation_history": "Read that asset's allocation history.",
-    "get_transfers": "Read that asset's transfer requests.",
-    "get_maintenance_history": "Read that asset's maintenance history.",
-    "get_activity": "Read that asset's activity log.",
+    "get_asset": "Read only the asset bound to this authorized audit item.",
+    "get_allocation_history": "Read bound asset allocation history.",
+    "get_transfers": "Read bound asset transfer history.",
+    "get_maintenance_history": "Read bound asset maintenance history.",
+    "get_activity": "Read bound asset activity history.",
 }
 
+# Model egress is a per-tool allow-list. Unrestricted prose, names, emails,
+# locations, descriptions, notes, metadata blobs and contact fields are absent.
+MODEL_FIELDS_BY_TOOL = {
+    "get_audit_item": {
+        "id", "assetId", "result", "updatedAt", "auditedAt", "createdAt", "status",
+    },
+    "get_asset": {
+        "id", "assetId", "assetTag", "status", "condition", "updatedAt", "createdAt",
+    },
+    "get_allocation_history": {
+        "items", "id", "assetId", "status", "allocatedAt", "returnedAt",
+        "expectedReturnDate", "holderUserId", "updatedAt",
+    },
+    "get_transfers": {
+        "items", "id", "assetId", "status", "fromAllocationId", "toUserId",
+        "requestedAt", "approvedAt", "updatedAt",
+    },
+    "get_maintenance_history": {
+        "items", "id", "assetId", "status", "condition", "requestedAt",
+        "completedAt", "resolvedAt", "updatedAt",
+    },
+    "get_activity": {
+        "items", "id", "entityId", "entityType", "action", "status", "result",
+        "condition", "createdAt", "updatedAt",
+    },
+}
 
 class ScopeError(Exception):
     pass
@@ -60,8 +85,6 @@ class AssetFlow:
         raise ScopeError("History exceeds evidence budget; narrow the audit")
 
     async def item(self, args: ToolArgs):
-        # Deliberately manager-only MVP: employees/department heads do not gain
-        # broader history visibility merely by being assigned to an audit.
         me = await self.me()
         if me["role"] not in {"ADMIN", "ASSET_MANAGER"}:
             raise ScopeError("Manager access required")
@@ -84,28 +107,14 @@ class AssetFlow:
         elif name == "get_asset":
             data = await self.request("GET", f"assets/{asset_id}")
         elif name == "get_allocation_history":
-            data = {
-                "items": (await self.request("GET", f"assets/{asset_id}/history"))[
-                    "allocations"
-                ]
-            }
+            data = {"items": (await self.request("GET", f"assets/{asset_id}/history"))["allocations"]}
         elif name == "get_maintenance_history":
-            data = {
-                "items": (await self.request("GET", f"assets/{asset_id}/history"))[
-                    "maintenance"
-                ]
-            }
+            data = {"items": (await self.request("GET", f"assets/{asset_id}/history"))["maintenance"]}
         elif name == "get_transfers":
             data = {"items": await self.page("transfers", assetId=asset_id)}
         else:
-            data = {
-                "items": await self.page(
-                    "activity", entityType="Asset", entityId=asset_id
-                )
-            }
-        # Project fields and redact common credential patterns before LLM egress.
-        # Notes remain untrusted and may contain sensitive data; this is not DLP.
-        return project(data)
+            data = {"items": await self.page("activity", entityType="Asset", entityId=asset_id)}
+        return project(data, name)
 
     async def apply(
         self,
@@ -131,58 +140,35 @@ class AssetFlow:
         )
 
 
-ALLOWED = {
-    "id",
-    "assetId",
-    "assetTag",
-    "name",
-    "status",
-    "condition",
-    "result",
-    "updatedAt",
-    "auditedAt",
-    "createdAt",
-    "allocatedAt",
-    "returnedAt",
-    "expectedReturnDate",
-    "approvedAt",
-    "resolvedAt",
-    "requestedAt",
-    "completedAt",
-    "fromAllocationId",
-    "toUserId",
-    "holderUserId",
-    "location",
-    "items",
-    "asset",
-    "action",
-    "entityId",
-    "entityType",
-    "auditCycleId",
-    "notes",
-    "description",
-}
+def project(value, tool):
+    """Project only explicitly approved structured fields for one MCP tool."""
+    allowed = MODEL_FIELDS_BY_TOOL.get(tool)
+    if allowed is None:
+        raise ScopeError("No model egress allow-list for this tool")
 
+    def visit(item):
+        if isinstance(item, dict):
+            out = {}
+            for key, child in item.items():
+                if key not in allowed:
+                    continue
+                projected = visit(child)
+                if projected is not None:
+                    out[key] = projected
+            return out
+        if isinstance(item, list):
+            if len(item) > 1000:
+                raise ScopeError("Evidence array exceeds budget")
+            return [entry for child in item if (entry := visit(child)) is not None]
+        if isinstance(item, str):
+            if len(item) > 256 or contains_sensitive_text(item):
+                return None
+            return item
+        if isinstance(item, (int, float, bool)) or item is None:
+            return item
+        return None
 
-def project(value):
-    if isinstance(value, dict):
-        return {k: project(v) for k, v in value.items() if k in ALLOWED}
-    if isinstance(value, list):
-        if len(value) > 1000:
-            raise ScopeError("Evidence array exceeds budget")
-        return [project(v) for v in value]
-    if isinstance(value, str):
-        value = re.sub(r"(?i)(bearer\s+)[A-Za-z0-9._~-]+", r"\1[REDACTED]", value)
-        value = re.sub(
-            r"(?i)((?:password|api[_-]?key|access[_-]?token)\s*[:=]\s*)\S+",
-            r"\1[REDACTED]",
-            value,
-        )
-        value = re.sub(r"(https?://)[^/@\s]+:[^/@\s]+@", r"\1[REDACTED]@", value)
-        if len(value) > 2000:
-            raise ScopeError("Evidence field exceeds budget")
-        return value
-    return value
+    return visit(value)
 
 
 def digest(value):

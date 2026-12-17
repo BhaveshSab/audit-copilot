@@ -38,6 +38,7 @@ async def test_complete_demo_human_approval_and_retry(client, app):
     row = await propose(client)
     assert row["payload"]["verification"] == "fixture-only"
     assert row["state"] == "AWAITING_REVIEW"
+    assert all(len(e["record_hash"]) == 64 for e in row["payload"]["evidence"])
     assert app.state.demo.mark == "MISSING"
     body = {"action": "approve", "note": "Demo human reviewed source facts"}
     r = await client.post(f"/api/findings/{row['id']}/review", json=body)
@@ -72,12 +73,12 @@ async def test_reject_never_applies(client, app):
 async def test_stale_proposal(client, app):
     row = await propose(client)
     app.state.demo.version = "2026-02-01T00:00:00.000Z"
-    assert (
-        await client.post(
-            f"/api/findings/{row['id']}/review",
-            json={"action": "approve", "note": "Approve"},
-        )
-    ).status_code == 409
+    stale = await client.post(
+        f"/api/findings/{row['id']}/review",
+        json={"action": "approve", "note": "Approve"},
+    )
+    assert stale.status_code == 409
+    assert "changed since investigation" in stale.json()["detail"].lower()
     assert not app.state.demo.applied
 
 
@@ -161,4 +162,5 @@ async def test_headers_list_and_health(client):
     assert r.json()[0]["id"] == row["id"]
     assert r.headers["cache-control"] == "no-store"
     assert "frame-ancestors 'none'" in r.headers["content-security-policy"]
-    assert (await client.get("/health")).json()["mode"] == "demo"
+    health = (await client.get("/health")).json()
+    assert health["mode"] == "demo" and health["agent_mode"] == "single"

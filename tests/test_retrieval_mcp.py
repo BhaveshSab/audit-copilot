@@ -8,10 +8,12 @@ from audit_copilot.retrieval import DemoRetrieval, local_vector, rrf
 
 async def test_retrieval_and_exact_ids():
     r = DemoRetrieval()
-    assert len(r.clauses) == 60
+    assert len(r.clauses) == 65
+    assert sum(not c.active for c in r.clauses.values()) == 5
     hits = await r.search("duplicate asset tags identity verification")
     assert any(c.id.startswith("AF-06.") for c in hits)
     assert await r.search("zyxwvutsrqponmlkjihg") == []
+    assert all(c.active for c in await r.search("obsolete archive staleversion01 only"))
 
 
 def test_rrf():

@@ -49,31 +49,32 @@ class DemoRetrieval:
     async def search(self, query, limit=5):
         qt = set(tokens(query))
         qv = local_vector(query)
+        active = {k: c for k, c in self.clauses.items() if c.active}
+        overlap = {
+            k: len(qt & set(tokens(c.title + " " + c.text))) / max(len(qt), 1)
+            for k, c in active.items()
+        }
+        # Fixture retrieval is lexical/hash only; relevance is transparent token
+        # coverage, not a claim that the hash vector is a semantic embedding.
         lexical = sorted(
-            self.clauses,
-            key=lambda k: (
-                -len(
-                    qt & set(tokens(self.clauses[k].title + " " + self.clauses[k].text))
-                ),
-                k,
-            ),
-        )
-        # No overlap => retrieval abstains, rather than always returning a chunk.
-        lexical = [
-            k
-            for k in lexical
-            if qt & set(tokens(self.clauses[k].title + " " + self.clauses[k].text))
-        ][:20]
+            (k for k in active if overlap[k] > 0),
+            key=lambda k: (-overlap[k], k),
+        )[:20]
         vector = sorted(
             lexical,
             key=lambda k: (
                 -sum(
                     a * b
-                    for a, b in zip(qv, local_vector(self.clauses[k].text), strict=True)
-                )
+                    for a, b in zip(qv, local_vector(active[k].text), strict=True)
+                ),
+                k,
             ),
         )
-        return [self.clauses[k] for k in rrf(lexical, vector, limit)]
+        ids = rrf(lexical, vector, limit)
+        return [
+            active[k].model_copy(update={"relevance": round(overlap[k], 6)})
+            for k in ids
+        ]
 
 
 class OpenAIEmbedder:
@@ -113,16 +114,17 @@ class PgRetrieval:
         async with await psycopg.AsyncConnection.connect(self.dsn) as db:
             for c, v in zip(clauses, vectors, strict=True):
                 await db.execute(
-                    """INSERT INTO copilot_clause(id,title,body,source,version,embedding_model,embedding)
-                  VALUES(%s,%s,%s,%s,%s,%s,%s::vector)
+                    """INSERT INTO copilot_clause(id,title,body,source,version,active,embedding_model,embedding)
+                  VALUES(%s,%s,%s,%s,%s,%s,%s,%s::vector)
                   ON CONFLICT(id) DO UPDATE SET title=excluded.title,body=excluded.body,source=excluded.source,
-                  version=excluded.version,embedding_model=excluded.embedding_model,embedding=excluded.embedding""",
+                  version=excluded.version,active=excluded.active,embedding_model=excluded.embedding_model,embedding=excluded.embedding""",
                     (
                         c.id,
                         c.title,
                         c.text,
                         c.source,
                         c.version,
+                        c.active,
                         self.embedder.model,
                         json.dumps(v),
                     ),
@@ -136,18 +138,18 @@ class PgRetrieval:
         async with await psycopg.AsyncConnection.connect(
             self.dsn, row_factory=dict_row
         ) as db:
-            # Both lists are scoped to the configured embedding model.
+            # Both ranked lists exclude retired clauses and use the configured model.
             lex = await (
                 await db.execute(
                     """SELECT id FROM copilot_clause
-                WHERE embedding_model=%s AND search @@ plainto_tsquery('english',%s)
+                WHERE active AND embedding_model=%s AND search @@ plainto_tsquery('english',%s)
                 ORDER BY ts_rank_cd(search,plainto_tsquery('english',%s)) DESC,id LIMIT 20""",
                     (self.embedder.model, query, query),
                 )
             ).fetchall()
             vec = await (
                 await db.execute(
-                    """SELECT id FROM copilot_clause WHERE embedding_model=%s
+                    """SELECT id FROM copilot_clause WHERE active AND embedding_model=%s
                 ORDER BY embedding <=> %s::vector,id LIMIT 20""",
                     (self.embedder.model, json.dumps(v)),
                 )
@@ -157,9 +159,19 @@ class PgRetrieval:
                 return []
             rows = await (
                 await db.execute(
-                    "SELECT id,title,body AS text,source,version FROM copilot_clause WHERE id=ANY(%s)",
-                    (ids,),
+                    """SELECT id,title,body AS text,source,version,active,
+                         GREATEST(0,LEAST(1,1-(embedding <=> %s::vector))) AS semantic_score
+                       FROM copilot_clause
+                       WHERE id=ANY(%s) AND active AND embedding_model=%s""",
+                    (json.dumps(v), ids, self.embedder.model),
                 )
             ).fetchall()
-            byid = {r["id"]: Clause(**r) for r in rows}
-            return [byid[k] for k in ids]
+            qtokens = set(tokens(query))
+            byid = {}
+            for row in rows:
+                coverage = len(
+                    qtokens & set(tokens(row["title"] + " " + row["text"]))
+                ) / max(len(qtokens), 1)
+                score = 0.7 * coverage + 0.3 * float(row.pop("semantic_score"))
+                byid[row["id"]] = Clause(**row, relevance=round(score, 6))
+            return [byid[k] for k in ids if k in byid]

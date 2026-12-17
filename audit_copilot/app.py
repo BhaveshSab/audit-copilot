@@ -9,12 +9,13 @@ import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import JSONResponse
 
-from .agents import FixtureLLM, investigate
-from .assetflow import AssetFlow, ScopeError, digest
+from .agents import FixtureLLM, investigate, investigate_single
+from .assetflow import AssetFlow, ScopeError, digest, project
 from .config import Settings
 from .demo import DemoAssetFlow
 from .mcp_client import gateway
 from .models import Investigate, Review, ToolArgs
+from .limits import DailySpendExceeded, LimitExceeded, LocalDemoLimits, RedisLimits, SpendPricingRequired
 from .providers import LLM
 from .retrieval import DemoRetrieval, OpenAIEmbedder, PgRetrieval
 from .store import StateConflict, Store
@@ -34,6 +35,8 @@ def create_app(
     llm_factory=None,
     retrieval=None,
     gateway_factory=None,
+    redis_client=None,
+    limits=None,
 ):
     s = settings or Settings.env()
     store = Store(s.state_path)
@@ -51,8 +54,26 @@ def create_app(
     app = FastAPI(title="AssetFlow Audit Copilot", version="0.1.0", docs_url="/docs")
     app.state.store = store
     app.state.demo = demo
-    slots = asyncio.Semaphore(4)
-    recent = {}
+    if limits is not None:
+        shared_limits = limits
+    elif s.redis_url:
+        if redis_client is None:
+            from redis.asyncio import Redis
+
+            redis_client = Redis.from_url(s.redis_url, decode_responses=True)
+        shared_limits = RedisLimits(redis_client, daily_spend_cap_usd=s.daily_spend_cap_usd)
+    elif s.mode == "demo":
+        shared_limits = LocalDemoLimits()
+    else:
+        raise ValueError("Redis-backed distributed limits are required outside demo mode")
+    app.state.limits = shared_limits
+
+    async def close_limits_client():
+        if isinstance(shared_limits, RedisLimits):
+            await shared_limits.client.aclose()
+
+    if isinstance(shared_limits, RedisLimits):
+        app.router.add_event_handler("shutdown", close_limits_client)
 
     @app.middleware("http")
     async def safety(request, call_next):
@@ -119,7 +140,7 @@ def create_app(
 
     @app.get("/health")
     async def health():
-        return {"status": "ok", "mode": s.mode, "live_llm_verified": False}
+        return {"status": "ok", "mode": s.mode, "agent_mode": s.agent_mode, "live_llm_verified": False}
 
     @app.get("/api/findings")
     async def list_findings(c: Context = Depends(auth)):
@@ -127,18 +148,19 @@ def create_app(
 
     @app.post("/api/investigations", status_code=201)
     async def start(req: Investigate, c: Context = Depends(auth)):
-        if slots.locked():
-            raise HTTPException(429, "Investigation concurrency budget exhausted")
-        now = time.monotonic()
-        times = [t for t in recent.get(c.user["id"], []) if now - t < 60]
-        if len(times) >= 10:
-            raise HTTPException(429, "Per-user investigation budget exhausted")
-        recent[c.user["id"]] = times + [now]
-        async with slots:
+        try:
+            lease = await shared_limits.acquire(c.user["id"])
+        except LimitExceeded as exc:
+            raise HTTPException(429, str(exc)) from None
+        try:
             llm = (
                 llm_factory()
                 if llm_factory
-                else (FixtureLLM() if s.mode == "demo" else LLM(s))
+                else (
+                    FixtureLLM()
+                    if s.mode == "demo"
+                    else LLM(s, spend_limiter=shared_limits)
+                )
             )
 
             @asynccontextmanager
@@ -153,8 +175,10 @@ def create_app(
             started = time.monotonic()
             async with asyncio.timeout(s.max_seconds):
                 async with factory(c.token, s) as tools:
-                    data = await investigate(req, tools, retrieval, llm, s.max_seconds)
-            # Evidence was collected via the tool boundary, not another token.
+                    runner = investigate_single if s.agent_mode == "single" else investigate
+                    data = await runner(
+                        req, tools, retrieval, llm, s.max_seconds, s.relevance_threshold
+                    )
             item_evidence = next(
                 e["data"] for e in data["evidence"] if e["tool"] == "get_audit_item"
             )
@@ -171,6 +195,12 @@ def create_app(
                 }
             )
             return store.create(c.user["id"], data)
+        except DailySpendExceeded as exc:
+            raise HTTPException(429, str(exc)) from None
+        except SpendPricingRequired as exc:
+            raise HTTPException(503, str(exc)) from None
+        finally:
+            await shared_limits.release(c.user["id"], lease)
 
     @app.get("/api/findings/{fid}")
     async def get_finding(fid: str, c: Context = Depends(auth)):
@@ -205,8 +235,9 @@ def create_app(
                 raise StateConflict("Finding is not awaiting review")
             # Reject stale fetched context before the first write attempt.
             for old in payload["evidence"]:
-                if digest(await c.api.tool(old["tool"], args)) != digest(old["data"]):
-                    raise StateConflict("Evidence changed; reinvestigate")
+                current = project(await c.api.tool(old["tool"], args), old["tool"])
+                if digest(current) != old["record_hash"]:
+                    raise StateConflict("Evidence changed since investigation; reinvestigate")
             store.transition(
                 fid, c.user["id"], {"AWAITING_REVIEW"}, "APPLYING", req.model_dump()
             )
