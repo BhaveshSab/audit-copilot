@@ -23,6 +23,18 @@ def test_live_mode_requires_shared_redis_and_finite_spend_cap(monkeypatch):
         Settings.env()
 
 
+def test_mcp_read_config_omits_runtime_controls_but_still_validates_url(monkeypatch):
+    monkeypatch.setenv("COPILOT_MODE", "live")
+    monkeypatch.setenv("ASSETFLOW_URL", "https://assetflow.example/api")
+    monkeypatch.delenv("COPILOT_REDIS_URL", raising=False)
+    settings = Settings.env(require_runtime_controls=False)
+    assert settings.mode == "live"
+    assert settings.redis_url == ""
+    monkeypatch.setenv("ASSETFLOW_URL", "http://remote.example/api")
+    with pytest.raises(ValueError, match="HTTPS"):
+        Settings.env(require_runtime_controls=False)
+
+
 def test_invalid_threshold_or_agent_mode_fails_closed(monkeypatch):
     monkeypatch.setenv("COPILOT_RELEVANCE_THRESHOLD", "1.1")
     with pytest.raises(ValueError, match="RELEVANCE_THRESHOLD"):

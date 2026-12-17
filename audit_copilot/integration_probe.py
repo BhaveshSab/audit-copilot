@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import sys
 import tempfile
 from pathlib import Path
 
@@ -48,12 +49,19 @@ async def main():
         args = ToolArgs(
             cycle_id=os.environ["TEST_CYCLE"], item_id=os.environ["TEST_ITEM"]
         )
+        reads = {}
         for tool in TOOLS:
             try:
-                assert isinstance(await tools.tool(tool, args), dict)
+                reads[tool] = await tools.tool(tool, args)
+                assert isinstance(reads[tool], dict)
             except Exception as exc:
                 print(f"Integration fixture read failed for tool={tool}: {type(exc).__name__}")
                 raise
+        audit_item = reads["get_audit_item"]
+        assert audit_item.get("id") == args.item_id
+        assert audit_item.get("department"), "audit item department projection missing"
+        assert audit_item.get("jurisdiction"), "audit item jurisdiction projection missing"
+        assert audit_item.get("auditDate"), "audit item audit date projection missing"
         try:
             await tools.tool(
                 "get_asset",
@@ -87,12 +95,17 @@ async def main():
                 json={
                     "cycle_id": os.environ["TEST_CYCLE"],
                     "item_id": os.environ["TEST_ITEM"],
-                    "question": "Investigate missing asset custody and human approval policy",
+                    "question": "A MISSING observation requires investigation of allocation, transfer and return history",
                 },
             )
             assert response.status_code == 201, response.text
             row = response.json()
-            assert row["state"] == "AWAITING_REVIEW"
+            refusal_reason = row["payload"]["finding"].get("refusal_reason")
+            assert row["state"] == "AWAITING_REVIEW", (
+                "expected reviewable fixture proposal",
+                row["state"],
+                refusal_reason,
+            )
             args = {
                 "action": "approve",
                 "note": "Human verified absence during isolated test; investigate custody.",
@@ -105,10 +118,28 @@ async def main():
                 again.status_code == 200
                 and again.json()["receipt"] == first.json()["receipt"]
             )
+            refused = await c.post(
+                "/api/investigations",
+                json={
+                    "cycle_id": os.environ["TEST_CYCLE"],
+                    "item_id": os.environ["TEST_ITEM"],
+                    "question": "zyxwvutsrqponmlkjihg",
+                },
+            )
+            assert refused.status_code == 201, refused.text
+            refused_row = refused.json()
+            assert (
+                refused_row["state"] == "REFUSED"
+                and refused_row["payload"]["finding"]["refusal_reason"]
+                == "low_relevance"
+            )
             print(
-                "PASS: investigation, grounded citations, human application and retry against real API/database"
+                "PASS: investigation, grounded citations, refusal, human application and retry against real API/database"
             )
 
 
 if __name__ == "__main__":
+    # psycopg async requires a selector loop; Windows defaults to Proactor.
+    if sys.platform == "win32":
+        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
     asyncio.run(main())

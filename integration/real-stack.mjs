@@ -25,7 +25,7 @@ try{
  await db.exec(readFileSync(resolve(serviceRoot,'schema.sql'),'utf8'));
  await server.start();
  const dsn=`postgresql://postgres:postgres@${server.getServerConn()}/postgres`;
- Object.assign(process.env,{NODE_ENV:'test',DATABASE_URL:dsn,JWT_SECRET:randomBytes(32).toString('hex'),BCRYPT_ROUNDS:'4',AUTH_THROTTLE_LIMIT:'1000',THROTTLE_LIMIT:'100000',REDIS_URL:'',MAIL_TRANSPORT:'dev',BOOTSTRAP_ADMIN_EMAIL:'',GOOGLE_CLIENT_ID:'',OTEL_SDK_DISABLED:'true'});
+ Object.assign(process.env,{NODE_ENV:'test',DATABASE_URL:dsn,JWT_SECRET:randomBytes(32).toString('hex'),PORT:'3000',BCRYPT_ROUNDS:'4',AUTH_THROTTLE_LIMIT:'1000',THROTTLE_LIMIT:'100000',REDIS_URL:'',MAIL_TRANSPORT:'dev',BOOTSTRAP_ADMIN_EMAIL:'',GOOGLE_CLIENT_ID:'',OTEL_SDK_DISABLED:'true'});
  const {NestFactory}=require('@nestjs/core');
  const {AppModule}=require(resolve(root,'backend/dist/app.module.js'));
  const {configureApp}=require(resolve(root,'backend/dist/configure-app.js'));
@@ -44,9 +44,17 @@ try{
  const reviewer=await prisma.user.findUnique({where:{email:'integration@demo.invalid'}});
  const asset=await prisma.asset.create({data:{name:'Test laptop',assetTag:'AF-TEST-001',categoryId:category.id}});
  await prisma.allocation.create({data:{assetId:asset.id,departmentId:department.id,allocatedById:reviewer.id,status:'ACTIVE'}});
- const cycle=await call('/audits',{name:'Isolated integration',scopeDepartmentId:department.id,jurisdiction:'IN-RJ',startDate:new Date().toISOString(),endDate:new Date(Date.now()+86400000).toISOString()},token);
+ const startDate=new Date().toISOString();
+ const cycle=await call('/audits',{name:'Isolated integration',scopeDepartmentId:department.id,jurisdiction:'IN-RJ',startDate,endDate:new Date(Date.now()+86400000).toISOString()},token);
+ if(cycle.status!=='OPEN')throw Error('Fixture cycle is not open');
+ if(reviewer.role!=='ADMIN')throw Error('Fixture reviewer role is not ADMIN');
+ if(cycle.jurisdiction!=='IN-RJ')throw Error('Fixture jurisdiction was not persisted');
  await call(`/audits/${cycle.id}/auditors`,{auditorIds:[reviewer.id]},token);
+ const assigned=await prisma.auditAssignment.findFirst({where:{auditCycleId:cycle.id,auditorId:reviewer.id}});
+ if(!assigned)throw Error('Fixture auditor assignment missing');
  const items=await call(`/audits/${cycle.id}/items`,null,token);
+ if(!Array.isArray(items.items)||items.items.length!==1||typeof items.total!=='number')throw Error('Fixture audit item response shape is invalid');
+ if(!cycle.id||!items.items[0].id)throw Error('Fixture audit or item ID missing');
  const env={...process.env,ASSETFLOW_URL:base,ASSETFLOW_TOKEN:token,COPILOT_MODE:'live',COPILOT_DATABASE_URL:dsn,TEST_CYCLE:cycle.id,TEST_ITEM:items.items[0].id};
  const exit=await new Promise((done,reject)=>{
   const p=spawn(process.env.COPILOT_PYTHON||resolve(root,'.venv/bin/python'),['-m','audit_copilot.integration_probe'],{cwd:serviceRoot,env,stdio:['ignore','inherit','inherit']});

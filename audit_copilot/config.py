@@ -25,7 +25,8 @@ class Settings:
     daily_spend_cap_usd: float = 1.0
 
     @classmethod
-    def env(cls):
+    def env(cls, *, require_runtime_controls=True):
+        """Load settings. The read-only MCP child omits runtime limit controls."""
         s = cls(
             mode=os.getenv("COPILOT_MODE", "demo"),
             assetflow_url=os.getenv(
@@ -50,7 +51,7 @@ class Settings:
             raise ValueError("COPILOT_AGENT_MODE must be single or multi")
         if not math.isfinite(s.daily_spend_cap_usd) or s.daily_spend_cap_usd <= 0:
             raise ValueError("COPILOT_DAILY_SPEND_CAP_USD must be a positive finite amount")
-        if s.mode == "live" and not s.redis_url:
+        if s.mode == "live" and require_runtime_controls and not s.redis_url:
             raise ValueError("COPILOT_REDIS_URL is required in live mode for distributed limits")
         u = urlsplit(s.assetflow_url)
         if (

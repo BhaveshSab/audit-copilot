@@ -13,7 +13,9 @@ mcp = FastMCP("AssetFlow scoped audit evidence")
 
 
 async def read(name, cycle_id, item_id):
-    settings = Settings.env()
+    # This child process only needs mode, fixed URL, and the delegated token.
+    # Redis, database, and provider credentials never enter its environment.
+    settings = Settings.env(require_runtime_controls=False)
     token = os.getenv("ASSETFLOW_TOKEN", "")
     if settings.mode == "live" and not token:
         raise ValueError("Delegated token required")
