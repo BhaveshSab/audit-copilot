@@ -21,6 +21,7 @@ TOOLS = {
 MODEL_FIELDS_BY_TOOL = {
     "get_audit_item": {
         "id", "assetId", "result", "updatedAt", "auditedAt", "createdAt", "status",
+        "department", "jurisdiction", "auditDate",
     },
     "get_asset": {
         "id", "assetId", "assetTag", "status", "condition", "updatedAt", "createdAt",
@@ -95,7 +96,13 @@ class AssetFlow:
         item = next((x for x in rows if x["id"] == args.item_id), None)
         if item is None:
             raise ScopeError("Audit item not found")
-        return item
+        # Carry only explicit policy-scoping metadata into the allow-listed tool result.
+        return {
+            **item,
+            "department": item.get("department") or cycle.get("department") or cycle.get("scopeDepartmentId"),
+            "jurisdiction": item.get("jurisdiction") or cycle.get("jurisdiction"),
+            "auditDate": item.get("auditDate") or item.get("auditedAt") or cycle.get("auditDate") or cycle.get("startDate"),
+        }
 
     async def tool(self, name: str, args: ToolArgs):
         if name not in TOOLS:
