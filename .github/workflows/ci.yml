@@ -48,3 +48,39 @@ jobs:
       - run: python -m pip install -r requirements.lock && python -m pip install --no-deps -e .
       - name: Real Redis concurrency, rate and spend limits
         run: python -m pytest tests/integration/test_real_redis_limits.py -q
+
+  integration-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ASSETFLOW_ROOT: ${{ runner.temp }}/assetflow
+      COPILOT_PYTHON: python
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout AssetFlow base and apply companion patch
+        run: |
+          git clone --quiet https://github.com/BhaveshSab/assetflow.git "$ASSETFLOW_ROOT"
+          cd "$ASSETFLOW_ROOT"
+          git checkout --quiet 60565e0ab62be6fd5f9dbdf3d8b3749a97c36535
+          git apply --check "$GITHUB_WORKSPACE/assetflow-integration.patch"
+          git apply "$GITHUB_WORKSPACE/assetflow-integration.patch"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install Python service
+        run: |
+          python -m pip install -r requirements.lock
+          python -m pip install --no-deps -e .
+      - name: Install AssetFlow backend and build
+        run: |
+          cd "$ASSETFLOW_ROOT"
+          npm ci --prefix backend
+          npm run prisma:generate --prefix backend
+          npm run build --prefix backend
+      - name: Install integration dependencies
+        run: npm ci --prefix integration
+      - name: Run disposable integration probe
+        run: npm test --prefix integration

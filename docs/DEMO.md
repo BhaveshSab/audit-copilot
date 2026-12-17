@@ -48,10 +48,17 @@ npm test --prefix integration
 
 The integration runner uses an in-memory PostgreSQL-WASM/pgvector database, the real Nest API, the official MCP subprocess, and fixture LLM/embedding components. It makes no paid model call and touches no production database.
 
-Real-Redis tests require Docker Compose:
+Real-Redis tests need a disposable Redis service. With Docker Compose:
 
 ```bash
 scripts/run_redis_integration.sh
+```
+
+Without Docker, point the tests at any disposable test Redis (never production):
+
+```bash
+COPILOT_TEST_REDIS_URL=redis://127.0.0.1:6379/0 \
+.venv/bin/python -m pytest tests/integration/test_real_redis_limits.py -q
 ```
 
 ## Synthetic demo data and expected outputs
@@ -117,7 +124,7 @@ Expected normal path:
 
 **What are the main limitations?** No live-provider output or real-auditor evaluation has run. Fixture results are engineering checks only. Evidence and policy citations prove provenance, not entailment. The SQLite journal is local and not encrypted. The service is not production-hardened or multi-tenant.
 
-**What is not done?** No production deployment, no staging/production migration, no live model calls, and no independent second-labeller review. Real Redis integration tests passed against a remote TLS service. The live provider smoke is blocked because the provider account has no credits.
+**What is not done?** No production deployment, no staging/production migration, no live model calls, and no independent second-labeller review. Real Redis integration tests passed against a remote TLS service. The live provider smoke is blocked: the code has a Gemini chat adapter, but live embeddings only use OpenAI, and no funded OpenAI embedding key is configured.
 
 ## Cleanup
 

@@ -6,8 +6,8 @@ Evidence-grounded audit investigations with **official MCP**, **PostgreSQL full-
 
 - **Implemented locally:** refusal gate, claim-level verbatim citation verification, 50 synthetic evaluation cases, digest-based stale-evidence checks, Redis-backed concurrency/rate limits and daily spend reservations, input-field allow-listing, and review UI support.
 - **Tested with fixtures:** see `docs/VERIFICATION.md` and the current run notes below. Fixture evaluations are engineering-only, not model-quality evidence.
-- **Redis integration tested:** the 3 real-Redis tests passed against a remote TLS Redis service. The remote test timing was adjusted for network latency. CI now has a Redis service job for these tests.
-- **Live provider blocked:** the OpenAI key authenticates, but the account has no credits, so live embedding ingest and live generation did not run. No model charge was made. No live-model-quality claim exists.
+- **Redis integration tested:** the 3 real-Redis tests passed against a remote TLS Redis service. The remote test timing was adjusted for network latency. CI has a Redis service job and a disposable integration-probe job.
+- **Live provider blocked:** a Gemini key passes the free model-list auth check, and the code supports Gemini for generation. Live embeddings are only implemented for OpenAI in this codebase. No funded embedding key is configured, so live embedding ingest and live generation did not run. No model charge was made. No live-model-quality claim exists.
 - **Not deployed:** no production deployment and no staging/production migration occurred. The AssetFlow companion change is committed locally on `feature/audit-copilot-integration` (`e852a1f`) and was not pushed.
 
 This service was built in `assetflow/audit-copilot/` on the existing Arena branch. AssetFlow's companion changes remain in the separate current AssetFlow working tree. No production migration or LLM charge was performed.
@@ -22,14 +22,14 @@ Interpret “phases 2–5” as: **2 retrieval/corpus; 3 evidence/policy agents 
 | Delegated JWT / scope / read-only agent tools | Yes, ADMIN/ASSET_MANAGER MVP | Denial, binding, unknown-tool and role tests |
 | 65 policy clauses (5 inactive) | Authored **demo** corpus with explicit department, jurisdiction, and effective-date metadata | Schema/ID/applicability tests; not real organizational policy |
 | Hybrid PostgreSQL FTS + pgvector | Yes, reciprocal-rank fusion | Executed on PostgreSQL-WASM with actual pgvector extension and deterministic fixture embeddings |
-| Semantic embeddings | OpenAI adapter | Live embedding call failed with provider quota error (no credits); no embeddings ingested |
+| Semantic embeddings | OpenAI adapter only (no Gemini embedding adapter) | Free auth check only; live embedding ingest not run; no embeddings ingested |
 | Separate evidence / policy / adjudicator capabilities | Yes | Source/quote validation, reference-denial, budget and timeout tests |
-| OpenAI + Gemini, transient retry/failover | Yes | Mock HTTP contract tests; provider key auth check passed, live call blocked by zero credits; **not live-provider verification** |
+| OpenAI + Gemini, transient retry/failover | Yes | Mock HTTP contract tests; free model-list auth checks passed for both keys; **no live generation call; not live-provider verification** |
 | Human approval / reject / stale protection | Yes | Real API + DB test, UI tests, idempotent retry and ambiguous-response tests |
 | 50 cases (30 baseline + 20 stress), 40 retrieval queries, 10 unknown questions | Synthetic evaluation data + runner | Fixture harness executed; **not LLM accuracy evidence** |
 | Single / multi / no-retrieval ablation | Yes | Fixture execution proven; live model comparison pending |
 | Tokens / latency / cost | Usage trace + explicit-price calculation; Redis UTC-day reservation/settlement cap in live mode | Real Redis: 3/3 integration tests passed (shared concurrency/rate, spend reserve/settle, fail-closed without prices). Live provider call not executed |
-| Docker / CI | Definitions included; CI has offline + real-Redis jobs | Real-Redis tests passed locally against remote TLS Redis; GitHub workflow not remotely executed |
+| Docker / CI | Definitions included; CI has offline, real-Redis and disposable integration-probe jobs | Real-Redis tests passed locally against remote TLS Redis; integration probe passed locally; GitHub workflow not remotely executed |
 
 **No claim that multiple agents improve accuracy. No claim that citation existence proves entailment.**
 
@@ -164,4 +164,4 @@ Authored/reviewed policies → PostgreSQL FTS + pgvector → Policy agent
 - Every cited quote must occur in fetched evidence/retrieved clauses. This prevents fabricated source IDs/quotes, not unsupported interpretations of real text.
 - Existing observations are not automatically converted to VERIFIED because a transfer exists.
 
-See [skill contracts](docs/skills.md), [rollout checklist (not approved or executed)](docs/rollout.md), [security and limitations](docs/SECURITY.md), [API contract](docs/API.md), [executed verification](docs/VERIFICATION.md), and [local demo guide](docs/DEMO.md).
+See [skill contracts](docs/skills.md), [rollout checklist (not approved or executed)](docs/rollout.md), [security and limitations](docs/SECURITY.md), [threat model](docs/THREAT_MODEL.md), [receipt operations](docs/RECEIPTS.md), [API contract](docs/API.md), [executed verification](docs/VERIFICATION.md), and [local demo guide](docs/DEMO.md).

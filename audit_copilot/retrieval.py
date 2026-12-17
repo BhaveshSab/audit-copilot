@@ -21,10 +21,30 @@ def tokens(text):
     return re.findall(r"[a-z0-9]+(?:[-.][a-z0-9]+)*", text.lower())
 
 
+STOPWORDS = frozenset(
+    "a an and are as at be by do does for from has have in is it its of on or "
+    "should that the this to was were what when where which who will with".split()
+)
+
+
+def _content_tokens(text):
+    return {t for t in tokens(text) if t not in STOPWORDS}
+
+
 def local_vector(text, dim=64):
     v = [0.0] * dim
     for t in tokens(text):
         v[int(hashlib.sha256(t.encode()).hexdigest(), 16) % dim] += 1
+    n = math.sqrt(sum(x * x for x in v)) or 1
+    return [x / n for x in v]
+
+
+def _weighted_vector(text, idf, dim=64):
+    v = [0.0] * dim
+    for t in tokens(text):
+        if t in STOPWORDS:
+            continue
+        v[int(hashlib.sha256(t.encode()).hexdigest(), 16) % dim] += idf.get(t, 1.0)
     n = math.sqrt(sum(x * x for x in v)) or 1
     return [x / n for x in v]
 
@@ -126,25 +146,50 @@ class DemoRetrieval:
         active_list = [c for c in self.clauses.values() if c.active]
         active_list, diagnostics = filter_applicable_clauses(active_list, policy_context)
         active = {c.id: c for c in active_list}
+        if not active:
+            return [], diagnostics
         qt = set(tokens(query))
-        qv = local_vector(query)
+        # Reported relevance stays plain token coverage so the refusal threshold
+        # keeps its calibration. IDF weighting is used only for ranking.
         overlap = {
             k: len(qt & set(tokens(c.title + " " + c.text))) / max(len(qt), 1)
             for k, c in active.items()
         }
-        # Fixture retrieval is lexical/hash only; relevance is transparent token
-        # coverage, not a claim that the hash vector is a semantic embedding.
+        doc_content = {
+            k: _content_tokens(c.title + " " + c.text) for k, c in active.items()
+        }
+        df = {}
+        for toks in doc_content.values():
+            for t in toks:
+                df[t] = df.get(t, 0) + 1
+        n = len(active)
+        idf = {t: math.log((n + 1) / (count + 1)) + 1 for t, count in df.items()}
+        q_content = _content_tokens(query)
+        total = sum(idf.get(t, 1.0) for t in q_content)
+        idf_score = {
+            k: (
+                sum(idf.get(t, 1.0) for t in q_content & toks) / total
+                if total
+                else 0.0
+            )
+            for k, toks in doc_content.items()
+        }
+        # Fixture retrieval is IDF-weighted lexical coverage plus a hash-vector
+        # cosine; it is not semantic AI. Common words are down-weighted and
+        # title tokens are included in both rankings.
         lexical = sorted(
             (k for k in active if overlap[k] > 0),
-            key=lambda k: (-overlap[k], k),
+            key=lambda k: (-idf_score[k], k),
         )[:20]
+        qv = _weighted_vector(query, idf)
+        vectors = {
+            k: _weighted_vector(active[k].title + " " + active[k].text, idf)
+            for k in lexical
+        }
         vector = sorted(
             lexical,
             key=lambda k: (
-                -sum(
-                    a * b
-                    for a, b in zip(qv, local_vector(active[k].text), strict=True)
-                ),
+                -sum(a * b for a, b in zip(qv, vectors[k], strict=True)),
                 k,
             ),
         )

@@ -173,3 +173,67 @@ Private values were added to the local workspace. Real credentials were moved ou
 - **AssetFlow patch sync:** `assetflow-integration.patch` was regenerated from AssetFlow commit `60565e0..e852a1f` (16 files, includes jurisdiction, DTO, tests, and harness fix). A reverse apply check against the AssetFlow branch passed.
 
 Still not done: live embedding ingest, live model call, bounded live evaluation, funded provider cost check, and independent second-labeller review.
+
+## Re-verification pass (2026-12-17, final check)
+
+**Fixture-only caveat:** All fixture and synthetic results below are engineering checks. They are **not** live-model-quality evidence.
+
+### Repository state verified
+
+- Audit Copilot branch `main` at `91b25aa`; `git ls-remote origin refs/heads/main` returned `91b25aa4813b46c293738c07b61348a1f0bafde6`, so local and remote matched before the new commit. Worktree had no unrelated changes. `.env` is ignored by `.gitignore`; `.env.example` has placeholders only.
+- Secret scan: no live key values in tracked files, the companion patch, or reachable history. The only credential-like matches are synthetic PGlite test DSNs in `integration/real-stack.mjs` used only inside the disposable test database. Older `.env.example` revisions contain empty key fields. The exposed OpenAI key was not used. Revocation of that exposed key was not tested because testing it would require using it.
+- AssetFlow branch `feature/audit-copilot-integration` at `e852a1f`; worktree clean; not pushed. Remote `main` is `60565e0`. `git apply --reverse --check ../audit-copilot/assetflow-integration.patch` passed. Unrelated `infra/capacity-run`, `infra/scripts`, and `infra/tests` files remain present. The two new migrations exist locally and were not applied to staging or production.
+
+### Commands and outcomes
+
+| Check | Command | Result |
+|---|---|---|
+| Audit Copilot unit/safety suite | `.venv/Scripts/python.exe -m pytest tests -q -rs` | **67 passed, 3 skipped** |
+| Audit Copilot lint | `.venv/Scripts/python.exe -m ruff check audit_copilot tests tools scripts` | **passed** |
+| Audit Copilot UI build | `node node_modules/vite/bin/vite.js build` in `ui/` | **passed** (Vite 6.4.6) |
+| Fixture evaluation | `.venv/Scripts/python.exe -m audit_copilot.evaluate` | **50 cases, 40 queries, 10 refusal questions, refusal rate 1.0**, recall@5 **0.8125** (95% CI 0.7958–0.8292), 40 misses logged |
+| Real Redis integration | `COPILOT_TEST_REDIS_URL=<configured TLS Redis> .venv/Scripts/python.exe -m pytest tests/integration/test_real_redis_limits.py -q` | **3 passed** against a real remote TLS Redis service |
+| Disposable integration probe | `node integration/real-stack.mjs` with `ASSETFLOW_ROOT=../assetflow` and `COPILOT_PYTHON=.venv/Scripts/python.exe` | **PASS**: real AssetFlow API + official MCP stdio + PGlite PostgreSQL/pgvector + fixture LLM + review/idempotent retry |
+| Readiness check | `.venv/Scripts/python.exe scripts/check_live_readiness.py` | **exit 1**: settings, Redis ping and provider auth OK; FAIL prices and database |
+| Gemini free auth check | `GET https://generativelanguage.googleapis.com/v1beta/models` with configured key | **HTTP 200**; no paid call |
+| Policy DB read-only check | `check_database()` with local `hostaddr` override | **reachable**: `copilot_clause` exists, pgvector present, **0 rows**; DNS fails without `hostaddr` |
+| AssetFlow Prisma client | `node node_modules/prisma/build/index.js generate` in `backend/` | **passed** |
+| AssetFlow backend build | `node node_modules/@nestjs/cli/bin/nest.js build` in `backend/` | **passed** |
+| AssetFlow full backend E2E | `PORT=3000 node node_modules/jest/bin/jest.js --config ./test/jest-e2e.json --runInBand --silent` | **22 suites passed, 2 skipped; 206 passed, 7 skipped** |
+| AssetFlow focused E2E | same jest command with `copilot.e2e-spec.ts audits.e2e-spec.ts` | **2 suites, 15 passed** (copilot 7 + audits 8) |
+| AssetFlow frontend tests | `node node_modules/vitest/vitest.mjs run` | **18 files, 112 passed** |
+| AssetFlow focused panel test | `node node_modules/vitest/vitest.mjs run src/components/dashboard/AuditCopilotPanel.spec.tsx` | **3 passed** |
+| AssetFlow frontend build | `node node_modules/vite/bin/vite.js build` | **passed** |
+| Receipt note disposable check | temporary Node script with PGlite + CopilotDecision migration + seed rows | **passed**: 4 read-only queries, orphan count 0, CSV export/import restored 2 rows with notes intact; temp script removed |
+
+The 3 skipped Python tests are the real-Redis integration tests that skip unless `COPILOT_TEST_REDIS_URL` is set. The 2 skipped E2E suites are the existing optional live S3/Redis queue tests.
+
+### Retrieval miss analysis and deterministic change
+
+All 40 retrieval queries have 6 relevant clauses, but the evaluation returns top-5, so recall@5 has a ceiling of 5/6 (0.8333). The old ranking also tied many clauses on plain token coverage and broke ties by clause ID, which let wrong-topic clauses enter the top 5.
+
+The fixture retriever (`DemoRetrieval`) now removes common English stop words for ranking, applies inverse document frequency weights, includes clause titles in the hash-vector cosine, and breaks ties by IDF score instead of ID. Reported `relevance` stays plain token coverage, so the 0.45 threshold and low-relevance refusal behavior are unchanged.
+
+- Fixture recall@5: **0.7625 -> 0.8125** (95% CI 0.7958–0.8292), with non-relevant clauses in top 5 reduced from 17 to 5.
+- Refusal rate stays **1.0**; no threshold, filtering, citation or refusal rule was weakened.
+- All 67 unit tests still pass; fixture single/multi accuracy and macro-F1 are unchanged (0.38 / 0.1506).
+- **This is a synthetic fixture ranking improvement only, not real-world or live-model quality.**
+
+### Live smoke decision: blocked, no paid call
+
+No live embedding ingest, live generation or live evaluation ran; provider spend was **USD $0**. Exact blockers:
+
+1. `LLM_PROVIDER=openai`, but `COPILOT_PRICES_JSON` only has a `gemini-3.8-flash` entry. The readiness check fails `prices` for the configured provider.
+2. Chat generation supports OpenAI and Gemini adapters, but live semantic embeddings are implemented only for OpenAI (`OpenAIEmbedder`). The configured Gemini key cannot fill the embedding role without a code change.
+3. The local OpenAI key passed the free `/v1/models` auth check, but it is not funded and the exposed key must not be reused. No paid provider call was made.
+4. The Neon policy database has 0 clause rows and needs the local `hostaddr` DNS override. Its non-production status and authorization for ingest were not independently confirmed, so no ingest ran.
+5. No full live evaluation was attempted because the bounded smoke prerequisites are missing.
+
+### Improvements added in this pass
+
+- `docs/THREAT_MODEL.md`: trust boundaries for browser, same-origin proxy, API, MCP child, SQLite journal, Redis, policy database, model provider, AssetFlow API and database.
+- `docs/RECEIPTS.md`: safe backup/restore and read-only query note for `CopilotDecision` receipts, checked against a disposable PGlite database.
+- `.github/workflows/ci.yml`: added `integration-probe` Linux job that checks out AssetFlow at `60565e0`, applies `assetflow-integration.patch`, builds the backend, and runs the PGlite/fixture probe. Existing `redis-integration` job uses a disposable `redis:7.4-alpine` service with no external secrets. Neither remote job has been executed on GitHub yet.
+- `docs/DEMO.md`: corrected Redis test instructions and the live-provider blocker wording.
+
+Still not done: live embedding ingest, live model call, bounded live evaluation, funded provider spend check, remote GitHub Actions runs, and independent second-labeller review.
