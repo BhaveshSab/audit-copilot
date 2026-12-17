@@ -18,6 +18,16 @@ from .models import Clause
 from .retrieval import CORPUS, PgRetrieval, local_vector
 
 
+class FixtureLimits:
+    """Single-request limiter stub used only by the disposable no-LLM integration."""
+
+    async def acquire(self, user_id):
+        return "isolated-fixture-lease"
+
+    async def release(self, user_id, lease):
+        return None
+
+
 class FixtureEmbedder:
     model = "local-hash-fixture-1536"
 
@@ -39,7 +49,11 @@ async def main():
             cycle_id=os.environ["TEST_CYCLE"], item_id=os.environ["TEST_ITEM"]
         )
         for tool in TOOLS:
-            assert isinstance(await tools.tool(tool, args), dict)
+            try:
+                assert isinstance(await tools.tool(tool, args), dict)
+            except Exception as exc:
+                print(f"Integration fixture read failed for tool={tool}: {type(exc).__name__}")
+                raise
         try:
             await tools.tool(
                 "get_asset",
@@ -49,7 +63,10 @@ async def main():
             pass
         else:
             raise AssertionError("Cross-item access must be denied")
-    hits = await retriever.search("missing asset custody physical presence")
+    hits = await retriever.search(
+        "missing asset custody physical presence",
+        policy_context={"department": "ALL", "jurisdiction": "ALL", "audit_date": "2026-01-01"},
+    )
     assert hits and len(hits) == 5
     with tempfile.TemporaryDirectory() as tmp:
         from dataclasses import replace
@@ -58,6 +75,7 @@ async def main():
             replace(s, state_path=str(Path(tmp) / "findings.db")),
             llm_factory=FixtureLLM,
             retrieval=retriever,
+            limits=FixtureLimits(),
         )
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app),

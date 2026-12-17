@@ -22,7 +22,7 @@ try{
   const p=resolve(root,'backend/prisma/migrations',folder,'migration.sql');
   if(existsSync(p))await db.exec(readFileSync(p,'utf8'));
  }
- await db.exec(readFileSync(resolve(root,'audit-copilot/schema.sql'),'utf8'));
+ await db.exec(readFileSync(resolve(serviceRoot,'schema.sql'),'utf8'));
  await server.start();
  const dsn=`postgresql://postgres:postgres@${server.getServerConn()}/postgres`;
  Object.assign(process.env,{NODE_ENV:'test',DATABASE_URL:dsn,JWT_SECRET:randomBytes(32).toString('hex'),BCRYPT_ROUNDS:'4',AUTH_THROTTLE_LIMIT:'1000',THROTTLE_LIMIT:'100000',REDIS_URL:'',MAIL_TRANSPORT:'dev',BOOTSTRAP_ADMIN_EMAIL:'',GOOGLE_CLIENT_ID:'',OTEL_SDK_DISABLED:'true'});
@@ -40,8 +40,12 @@ try{
  const {PrismaService}=require(resolve(root,'backend/dist/prisma/prisma.service.js'));
  const prisma=app.get(PrismaService);
  const category=await prisma.assetCategory.create({data:{name:'Test equipment'}});
- await prisma.asset.create({data:{name:'Test laptop',assetTag:'AF-TEST-001',categoryId:category.id}});
- const cycle=await call('/audits',{name:'Isolated integration',startDate:new Date().toISOString(),endDate:new Date(Date.now()+86400000).toISOString()},token);
+ const department=await prisma.department.create({data:{name:'Integration Finance'}});
+ const reviewer=await prisma.user.findUnique({where:{email:'integration@demo.invalid'}});
+ const asset=await prisma.asset.create({data:{name:'Test laptop',assetTag:'AF-TEST-001',categoryId:category.id}});
+ await prisma.allocation.create({data:{assetId:asset.id,departmentId:department.id,allocatedById:reviewer.id,status:'ACTIVE'}});
+ const cycle=await call('/audits',{name:'Isolated integration',scopeDepartmentId:department.id,jurisdiction:'IN-RJ',startDate:new Date().toISOString(),endDate:new Date(Date.now()+86400000).toISOString()},token);
+ await call(`/audits/${cycle.id}/auditors`,{auditorIds:[reviewer.id]},token);
  const items=await call(`/audits/${cycle.id}/items`,null,token);
  const env={...process.env,ASSETFLOW_URL:base,ASSETFLOW_TOKEN:token,COPILOT_MODE:'live',COPILOT_DATABASE_URL:dsn,TEST_CYCLE:cycle.id,TEST_ITEM:items.items[0].id};
  const exit=await new Promise((done,reject)=>{
