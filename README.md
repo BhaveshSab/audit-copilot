@@ -7,7 +7,7 @@ Evidence-grounded audit investigations with **official MCP**, **PostgreSQL full-
 - **Implemented locally:** refusal gate, claim-level verbatim citation verification, 50 synthetic evaluation cases, digest-based stale-evidence checks, Redis-backed concurrency/rate limits and daily spend reservations, input-field allow-listing, and review UI support.
 - **Tested with fixtures:** see `docs/VERIFICATION.md` and the current run notes below. Fixture evaluations are engineering-only, not model-quality evidence.
 - **Not live-tested:** no live generation/embedding, distributed Redis service, production provider pricing, or real-policy adjudication has been verified.
-- **Not deployed or pushed:** backend, evaluation, and UI changes are in local commits; documentation updates are being finalized. No production migration or live model charge was performed.
+- **Not deployed or pushed:** backend, evaluation, UI, and documentation changes are committed locally; nothing has been pushed or deployed. No production migration or live model charge was performed.
 
 This service was built in `assetflow/audit-copilot/` on the existing Arena branch. AssetFlow's companion changes remain in the separate current AssetFlow working tree. No production migration or LLM charge was performed.
 
