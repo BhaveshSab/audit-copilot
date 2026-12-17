@@ -4,7 +4,12 @@ Evidence-grounded audit investigations with **official MCP**, **PostgreSQL full-
 
 ## Delivery and verification status
 
-This service was built in `assetflow/audit-copilot/` on the existing Arena branch. It is self-contained for transfer to the empty `BhaveshSab/audit-copilot` repository. **It has not been pushed to that separate repository or deployed.** AssetFlow's companion changes remain in the current AssetFlow working tree. No production migration or LLM charge was performed.
+- **Implemented locally:** refusal gate, claim-level verbatim citation verification, 50 synthetic evaluation cases, digest-based stale-evidence checks, Redis-backed concurrency/rate limits and daily spend reservations, input-field allow-listing, and review UI support.
+- **Tested with fixtures:** see `docs/VERIFICATION.md` and the current run notes below. Fixture evaluations are engineering-only, not model-quality evidence.
+- **Not live-tested:** no live generation/embedding, distributed Redis service, production provider pricing, or real-policy adjudication has been verified.
+- **Not deployed or pushed:** backend, evaluation, and UI changes are in local commits; documentation updates are being finalized. No production migration or live model charge was performed.
+
+This service was built in `assetflow/audit-copilot/` on the existing Arena branch. AssetFlow's companion changes remain in the separate current AssetFlow working tree. No production migration or LLM charge was performed.
 
 Interpret “phases 2–5” as: **2 retrieval/corpus; 3 evidence/policy agents + orchestration; 4 adjudication + human review; 5 evaluation/ablation**. The phase-1 MCP boundary and delivery/CI essentials are included too. These are not the earlier EC2 capacity-test stages.
 
@@ -12,15 +17,15 @@ Interpret “phases 2–5” as: **2 retrieval/corpus; 3 evidence/policy agents 
 |---|---|---|
 | Six read tools, official MCP SDK stdio | Yes | Real client/server subprocess round trip; real AssetFlow integration |
 | Delegated JWT / scope / read-only agent tools | Yes, ADMIN/ASSET_MANAGER MVP | Denial, binding, unknown-tool and role tests |
-| 60 policy clauses | Authored **demo** corpus | Schema/ID checks; not real organizational policy |
+| 65 policy clauses (5 inactive) | Authored **demo** corpus | Schema/ID checks; not real organizational policy |
 | Hybrid PostgreSQL FTS + pgvector | Yes, reciprocal-rank fusion | Executed on PostgreSQL-WASM with actual pgvector extension and deterministic fixture embeddings |
 | Semantic embeddings | OpenAI adapter | No live paid embedding call made |
 | Separate evidence / policy / adjudicator capabilities | Yes | Source/quote validation, reference-denial, budget and timeout tests |
 | OpenAI + Gemini, transient retry/failover | Yes | Mock HTTP contract tests; **not live-provider verification** |
 | Human approval / reject / stale protection | Yes | Real API + DB test, UI tests, idempotent retry and ambiguous-response tests |
-| 30 cases / 40 retrieval queries / 10 unknown questions | Synthetic evaluation data + runner | Fixture harness executed; **not LLM accuracy evidence** |
+| 50 cases (30 baseline + 20 stress), 40 retrieval queries, 10 unknown questions | Synthetic evaluation data + runner | Fixture harness executed; **not LLM accuracy evidence** |
 | Single / multi / no-retrieval ablation | Yes | Fixture execution proven; live model comparison pending |
-| Tokens / latency / cost | Usage trace + explicit-price calculation | Cost remains `null` without supplied prices/usage; no invented $ figure |
+| Tokens / latency / cost | Usage trace + explicit-price calculation; Redis UTC-day reservation/settlement cap in live mode | Live calls fail closed without Redis and verified `COPILOT_PRICES_JSON`; not exercised against a real Redis/provider |
 | Docker / CI | Definitions included | Docker unavailable here; workflows not remotely executed |
 
 **No claim that multiple agents improve accuracy. No claim that citation existence proves entailment.**
@@ -59,7 +64,34 @@ The browser uses relative URLs. The demo contains no external fonts/CDNs, no API
 7. To use the integrated panel, set **`VITE_COPILOT_ENABLED=true`** for an explicitly approved frontend build. Vite already proxies `/copilot-api` to local port 8000. For a deployed frontend add an equivalent **same-origin** proxy to the private copilot service, preserving Authorization, stripping only `/copilot-api`, and allowing a bounded ~100s upstream timeout. No deployment/proxy changes are applied automatically. Default feature flag is off.
 8. Open an **open** audit cycle's items. The opt-in panel is shown only for managers. Clicking investigate may incur model charges; nothing runs automatically when an audit opens. Read all sources, then explicitly approve/reject with a note.
 
-A production rollout additionally needs reviewed policies, live-provider acceptance, access/proxy configuration, retention/encryption, application-level budgets and operational review. Do not expose this MVP as a public multi-tenant SaaS.
+A production rollout additionally needs reviewed policies, live-provider acceptance, access/proxy configuration, retention/encryption, monitored Redis durability/availability, operator-verified current token pricing, and operational review. The implemented spend guard reserves estimated usage before calls and settles from recorded token usage; unknown usage consumes the full reservation. It fails closed if prices or Redis are unavailable. This is not an invoice-level guarantee: pricing changes, provider-side billing details, and unrecorded out-of-band use remain operator responsibilities. Do not expose this MVP as a public multi-tenant SaaS.
+
+## Skills / agent roles
+
+“Skills” are capability-separated Python orchestration roles, not installable or autonomous plugins. Every model-facing role emits a strict Pydantic JSON schema; no role has a write tool.
+
+| Skill / role | Code location | Allowed tools / inputs | Output schema |
+|---|---|---|---|
+| Evidence collection and summary | `audit_copilot/agents.py` (`EvidenceAgent`) | Six allow-listed read-only MCP calls: `get_audit_item`, `get_asset`, `get_allocation_history`, `get_transfers`, `get_maintenance_history`, `get_activity`; bounded branches based on asset state. | `EvidenceReport`: `facts[{evidence_id, quote}]`, `summary`; each source record is separately projected and SHA-256 hashed as `Evidence`. |
+| Policy retrieval and summary | `audit_copilot/agents.py` (`PolicyAgent`); search in `audit_copilot/retrieval.py` | Read-only PostgreSQL FTS/vector retrieval; no AssetFlow/MCP access; inactive clauses and below-threshold hits excluded before model input. | `PolicyReport`: `refs[{clause_id, quote}]`, `summary`; source quotes are verified against retrieved clauses. |
+| Finding adjudication | `audit_copilot/agents.py` (`Adjudicator`) | Structured evidence and policy reports only; no tools and no retrieval. | `Finding`: category/result/cause, evidence and policy references, claim list with per-claim citations and support status, confidence/action, structured refusal fields. |
+| Single-agent baseline | `audit_copilot/agents.py` (`investigate_single`) | Same deterministic preflight and read-only evidence/retrieval inputs; used by default (`COPILOT_AGENT_MODE=single`). | Same validated `Finding`/investigation response contract. |
+| MCP tool boundary | `audit_copilot/mcp_server.py` and `audit_copilot/assetflow.py` | The six scoped reads above only. The boundary derives bound asset context from authorized cycle/item IDs; never accepts model URLs/SQL or exposes writes. | Typed MCP tool result dictionaries projected to allow-listed fields; internal response types in `audit_copilot/models.py`. |
+| Human review / apply | `audit_copilot/app.py` | Not a model skill. A signed-in manager/reviewer explicitly approves or rejects with a note; existing approval role checks are unchanged. | `Review` request and persisted state/receipt; freshness mismatch blocks application and directs reinvestigation. |
+
+`COPILOT_AGENT_MODE=multi` selects the multi-role pipeline for controlled comparison. There is no claim it improves model quality; single is the default. The complete public finding/API schemas live in `audit_copilot/models.py` and `docs/API.md`.
+
+### Operational limit configuration
+
+Live mode requires `COPILOT_REDIS_URL`. The global concurrency, per-user start window, and daily spend amount are atomically enforced with Redis Lua scripts in `audit_copilot/limits.py`; demo mode uses a clearly single-process in-memory limiter. Configure `COPILOT_DAILY_SPEND_CAP_USD` (default 1.0) and `COPILOT_PRICES_JSON` with verified per-million input/output rates for each enabled provider. Example shape only (fill with current verified prices privately; do not treat these numbers as actual rates):
+
+```json
+{"openai":{"input_per_million":"VERIFIED_INPUT_RATE","output_per_million":"VERIFIED_OUTPUT_RATE"}}
+```
+
+Replace both string placeholders with numeric rates verified against the provider/model contracts before starting live mode.
+
+The limit is shared across service instances using the same Redis key prefix and UTC-day spend bucket. Keep Redis private, durable enough for the intended risk, and monitored. The app will not make live model requests if Redis or verified prices are missing. Usage and reservation fields are included in internal investigation traces; prompts/secrets are not written into Redis.
 
 ## Testing
 

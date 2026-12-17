@@ -108,3 +108,22 @@ Executed against this actual AssetFlow checkout with local disposable test state
 - Audit Copilot Python tests: **29 passed**; Ruff: **passed**; review UI build: **passed**; fixture evaluation rerun: engineering-only, same poor results described above.
 
 No production migration, deployment, remote CI run, provider API call, or paid live evaluation occurred. The full evaluation cap approved later is USD 1, but OpenAI credentials and a dedicated non-production embedding database are still absent from the private environment, so even the bounded live smoke remains blocked. No API usage was recorded; live-evaluation costs are unknown.
+
+## Follow-up: refusal, citation, Redis guardrail, and UI changes (2026-11-15)
+
+The repository has additional changes beyond the earlier verification section above, including local backend commits and UI changes. Latest executed checks after the current backend edits:
+
+- Audit Copilot Python: `.venv/bin/python -m pytest tests -q` — **49 passed**.
+- Ruff: `.venv/bin/python -m ruff check audit_copilot tests` — **passed**.
+- AssetFlow frontend: `npm test -- --run` — **113 passed across 18 files**, including 4 copilot panel tests; after the stale-warning disable change, the focused panel suite was rerun (**4 passed**) and `npm run build` — **passed**.
+- Standalone review UI: `npm run build` — **passed**. Its package defines no test script; `npm test` therefore failed with “Missing script”, not a test failure.
+- `git diff --check` — **passed** for both repositories.
+- AssetFlow `npm ci --ignore-scripts` reported **27 dependency audit findings (16 moderate, 6 high, 5 critical)**. No audit fix was run; this is not asserted to be caused by the copilot UI changes.
+
+The 50-case synthetic fixture report is retained at `artifacts/evaluation.json` (engineering-only): 10/10 unknown questions refused with no errors; mean retrieval recall@5 **0.7625** (bootstrap 95% CI **0.7042–0.8083**). Single and multi each had accuracy **0.38**, macro precision **0.1393** (95% CI **0.1287–0.1688**), macro recall **0.25** (95% CI **0.25–0.2857**), and macro-F1 **0.1506** (95% CI **0.1321–0.1857**). Multi without retrieval had accuracy **0.30**, macro precision **0.0375** (95% CI **0.0225–0.0575**), macro recall **0.125** (95% CI **0.125–0.1429**), and macro-F1 **0.0577** (95% CI **0.0381–0.0811**). There is no multi-agent advantage in these fixtures; single-agent remains the default.
+
+The separate 30-pair claim-support label set recorded citation-existence precision **28/30 (0.9333)**, and literal quote-verification versus human semantic support precision **0.5357**, recall **1.0**, F1 **0.6977** (bootstrap F1 CI **0.5128–0.8333**). This reinforces that verbatim citation is not semantic entailment.
+
+Redis Lua code is wired into live app concurrency/rate limits and token-usage spend reservations. Two independent app instances were tested against a shared atomic test double, including shared per-user start limit and shared spend reservation/settlement. **No real Redis server, provider pricing, or live model was tested.** Live mode fails closed without Redis and verified prices. This remains a locally implemented control, not a production-validated or invoice-guaranteed cap.
+
+No production migration, deployment, or remote push occurred. Scoped local commits are `52f1fdf` (backend safety/limits), `985ecb1` (evaluation), `ce7f3ea` (standalone review UI) on Audit Copilot `main`, and `f5ad2d2` (AssetFlow UI only) on `feature/audit-copilot-integration`. Documentation changes are being prepared for a final scoped commit. The pre-existing modified AssetFlow infra files remain untouched and unstaged.
