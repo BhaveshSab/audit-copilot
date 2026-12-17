@@ -25,8 +25,11 @@ All take `{cycle_id,item_id}`. Every call rechecks manager identity, open cycle 
 | get_maintenance_history | Binding, then GET `/assets/:assetId/history` → maintenance |
 | get_activity | Binding, then GET `/activity?entityType=Asset&entityId=...` |
 
-Activity is Asset-entity activity, not every indirect allocation/transfer event. The separate history tools cover those domains. Payload projection can omit fields that a future finding needs; incomplete evidence must lead to refusal/review, not inference from absence.
+Activity is Asset-entity activity, not every indirect allocation/transfer event. The separate history tools cover those domains. Payload projection can omit fields that a future finding needs; incomplete evidence must lead to refusal/review, not inference from absence. For policy applicability, the bound item response carries the audit cycle's department scope, jurisdiction, and start date as `department`, `jurisdiction`, and `auditDate`. The current AssetFlow companion schema exposes jurisdiction as an optional cycle field; older cycles or cycles without it cause a pre-model refusal. The Copilot never guesses jurisdiction from location.
 
+## Policy applicability metadata
+
+Each `Clause` has explicit `department`, `jurisdiction`, `effective_from`, and `effective_to` metadata. `ALL` is an explicit wildcard for the first two fields; it does not stand in for missing context. An explicit JSON `effective_to: null` means open-ended and is stored as the `9999-12-31` sentinel in PostgreSQL. Missing metadata, malformed dates, wrong department/jurisdiction, future clauses, and expired clauses are excluded before model input. Missing audit context excludes all clauses and logs the missing field; the investigation returns a structured refusal. No reranker is used.
 ## New AssetFlow write endpoint (companion change)
 
 `POST /api/audits/:cycleId/items/:itemId/copilot-decisions`, ADMIN/ASSET_MANAGER only:

@@ -140,7 +140,9 @@ class InventedPolicy(FixtureLLM):
 
 async def test_fabricated_policy_rejected():
     with pytest.raises(ValueError, match="quote"):
-        await PolicyAgent(DemoRetrieval(), InventedPolicy()).run("missing")
+        await PolicyAgent(DemoRetrieval(), InventedPolicy()).run(
+            "missing", policy_context={"department": "finance", "jurisdiction": "IN-RJ", "audit_date": "2026-01-01"}
+        )
 
 
 async def test_capability_separation_and_final_references():

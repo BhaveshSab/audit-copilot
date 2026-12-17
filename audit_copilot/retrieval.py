@@ -4,8 +4,10 @@ Postgres ts_rank_cd is NOT BM25. The local hash embedder is NOT semantic AI.
 
 import hashlib
 import json
+import logging
 import math
 import re
+from datetime import date
 from pathlib import Path
 
 import httpx
@@ -35,6 +37,76 @@ def rrf(lexical, vector, limit=5):
     return sorted(scores, key=lambda x: (-scores[x], x))[:limit]
 
 
+log = logging.getLogger(__name__)
+CLAUSE_METADATA_FIELDS = {"department", "jurisdiction", "effective_from", "effective_to"}
+
+
+def _audit_date(value):
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return date.fromisoformat(value[:10])
+    except ValueError:
+        return None
+
+
+def filter_applicable_clauses(clauses, policy_context):
+    """Fail closed on missing scope/date metadata; return eligible clauses + reasons."""
+    context = policy_context or {}
+    required_context = {"department", "jurisdiction", "audit_date"}
+    missing_context = sorted(
+        key for key in required_context if not isinstance(context.get(key), str) or not context[key]
+    )
+    audit_date = _audit_date(context.get("audit_date"))
+    if audit_date is None and "audit_date" not in missing_context:
+        missing_context.append("audit_date")
+    excluded = []
+    if missing_context:
+        for field in sorted(set(missing_context)):
+            log.warning("policy_retrieval_excluded reason=missing_audit_context field=%s", field)
+        return [], {
+            "missing_context_fields": sorted(set(missing_context)),
+            "excluded": [],
+            "reason": "missing_audit_context",
+        }
+
+    applicable = []
+    for clause in clauses:
+        missing = sorted(CLAUSE_METADATA_FIELDS - clause.model_fields_set)
+        missing += [
+            key for key in ("department", "jurisdiction", "effective_from")
+            if getattr(clause, key) in (None, "")
+        ]
+        if missing:
+            reason = "missing_clause_metadata"
+            log.warning(
+                "policy_retrieval_excluded clause_id=%s reason=%s fields=%s",
+                clause.id,
+                reason,
+                ",".join(sorted(set(missing))),
+            )
+            excluded.append({"clause_id": clause.id, "reason": reason, "fields": sorted(set(missing))})
+            continue
+        start = _audit_date(clause.effective_from)
+        end = _audit_date(clause.effective_to) if clause.effective_to is not None else None
+        if start is None or (clause.effective_to is not None and end is None):
+            reason = "invalid_effective_date"
+        elif clause.department != "ALL" and clause.department != context["department"]:
+            reason = "department_mismatch"
+        elif clause.jurisdiction != "ALL" and clause.jurisdiction != context["jurisdiction"]:
+            reason = "jurisdiction_mismatch"
+        elif audit_date < start:
+            reason = "not_yet_effective"
+        elif end is not None and audit_date > end:
+            reason = "expired"
+        else:
+            applicable.append(clause)
+            continue
+        log.warning("policy_retrieval_excluded clause_id=%s reason=%s", clause.id, reason)
+        excluded.append({"clause_id": clause.id, "reason": reason})
+    return applicable, {"missing_context_fields": [], "excluded": excluded, "reason": None}
+
+
 class DemoRetrieval:
     def __init__(self, clauses=None):
         self.clauses = {
@@ -46,10 +118,16 @@ class DemoRetrieval:
             )
         }
 
-    async def search(self, query, limit=5):
+    async def search(self, query, limit=5, *, policy_context=None):
+        clauses, _ = await self.search_with_diagnostics(query, limit, policy_context=policy_context)
+        return clauses
+
+    async def search_with_diagnostics(self, query, limit=5, *, policy_context=None):
+        active_list = [c for c in self.clauses.values() if c.active]
+        active_list, diagnostics = filter_applicable_clauses(active_list, policy_context)
+        active = {c.id: c for c in active_list}
         qt = set(tokens(query))
         qv = local_vector(query)
-        active = {k: c for k, c in self.clauses.items() if c.active}
         overlap = {
             k: len(qt & set(tokens(c.title + " " + c.text))) / max(len(qt), 1)
             for k, c in active.items()
@@ -71,10 +149,13 @@ class DemoRetrieval:
             ),
         )
         ids = rrf(lexical, vector, limit)
-        return [
-            active[k].model_copy(update={"relevance": round(overlap[k], 6)})
-            for k in ids
-        ]
+        return (
+            [
+                active[k].model_copy(update={"relevance": round(overlap[k], 6)})
+                for k in ids
+            ],
+            diagnostics,
+        )
 
 
 class OpenAIEmbedder:
@@ -114,10 +195,16 @@ class PgRetrieval:
         async with await psycopg.AsyncConnection.connect(self.dsn) as db:
             for c, v in zip(clauses, vectors, strict=True):
                 await db.execute(
-                    """INSERT INTO copilot_clause(id,title,body,source,version,active,embedding_model,embedding)
-                  VALUES(%s,%s,%s,%s,%s,%s,%s,%s::vector)
-                  ON CONFLICT(id) DO UPDATE SET title=excluded.title,body=excluded.body,source=excluded.source,
-                  version=excluded.version,active=excluded.active,embedding_model=excluded.embedding_model,embedding=excluded.embedding""",
+                    """INSERT INTO copilot_clause
+                       (id,title,body,source,version,active,department,jurisdiction,
+                        effective_from,effective_to,embedding_model,embedding)
+                       VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::vector)
+                       ON CONFLICT(id) DO UPDATE SET
+                       title=excluded.title,body=excluded.body,source=excluded.source,
+                       version=excluded.version,active=excluded.active,
+                       department=excluded.department,jurisdiction=excluded.jurisdiction,
+                       effective_from=excluded.effective_from,effective_to=excluded.effective_to,
+                       embedding_model=excluded.embedding_model,embedding=excluded.embedding""",
                     (
                         c.id,
                         c.title,
@@ -125,45 +212,90 @@ class PgRetrieval:
                         c.source,
                         c.version,
                         c.active,
+                        c.department,
+                        c.jurisdiction,
+                        c.effective_from,
+                        c.effective_to or "9999-12-31",
                         self.embedder.model,
                         json.dumps(v),
                     ),
                 )
 
-    async def search(self, query, limit=5):
+    async def search(self, query, limit=5, *, policy_context=None):
+        clauses, _ = await self.search_with_diagnostics(
+            query, limit, policy_context=policy_context
+        )
+        return clauses
+
+    async def search_with_diagnostics(self, query, limit=5, *, policy_context=None):
         import psycopg
         from psycopg.rows import dict_row
 
+        _, diagnostics = filter_applicable_clauses([], policy_context)
+        if diagnostics["missing_context_fields"]:
+            return [], diagnostics
+        context = policy_context
+        audit_day = _audit_date(context["audit_date"]).isoformat()
         v = (await self.embedder.embed([query]))[0]
+        scope = """department IS NOT NULL AND jurisdiction IS NOT NULL
+                    AND effective_from IS NOT NULL
+                    AND (department='ALL' OR department=%s)
+                    AND (jurisdiction='ALL' OR jurisdiction=%s)
+                    AND effective_from<=%s::date
+                    AND effective_to IS NOT NULL AND effective_to>=%s::date"""
+        params = (
+            context["department"], context["jurisdiction"], audit_day, audit_day
+        )
         async with await psycopg.AsyncConnection.connect(
             self.dsn, row_factory=dict_row
         ) as db:
-            # Both ranked lists exclude retired clauses and use the configured model.
+            missing_rows = await (
+                await db.execute(
+                    """SELECT id, department, jurisdiction, effective_from, effective_to
+                       FROM copilot_clause WHERE active AND embedding_model=%s
+                       AND (department IS NULL OR jurisdiction IS NULL
+                            OR effective_from IS NULL OR effective_to IS NULL) LIMIT 100""",
+                    (self.embedder.model,),
+                )
+            ).fetchall()
+            for row in missing_rows:
+                missing = [k for k in CLAUSE_METADATA_FIELDS if row[k] is None]
+                log.warning(
+                    "policy_retrieval_excluded clause_id=%s reason=missing_clause_metadata fields=%s",
+                    row["id"], ",".join(sorted(missing)),
+                )
+                diagnostics["excluded"].append({
+                    "clause_id": row["id"], "reason": "missing_clause_metadata", "fields": sorted(missing)
+                })
+
             lex = await (
                 await db.execute(
-                    """SELECT id FROM copilot_clause
-                WHERE active AND embedding_model=%s AND search @@ plainto_tsquery('english',%s)
-                ORDER BY ts_rank_cd(search,plainto_tsquery('english',%s)) DESC,id LIMIT 20""",
-                    (self.embedder.model, query, query),
+                    f"""SELECT id FROM copilot_clause
+                        WHERE active AND embedding_model=%s AND {scope}
+                        AND search @@ plainto_tsquery('english',%s)
+                        ORDER BY ts_rank_cd(search,plainto_tsquery('english',%s)) DESC,id LIMIT 20""",
+                    (self.embedder.model, *params, query, query),
                 )
             ).fetchall()
             vec = await (
                 await db.execute(
-                    """SELECT id FROM copilot_clause WHERE active AND embedding_model=%s
-                ORDER BY embedding <=> %s::vector,id LIMIT 20""",
-                    (self.embedder.model, json.dumps(v)),
+                    f"""SELECT id FROM copilot_clause
+                        WHERE active AND embedding_model=%s AND {scope}
+                        ORDER BY embedding <=> %s::vector,id LIMIT 20""",
+                    (self.embedder.model, *params, json.dumps(v)),
                 )
             ).fetchall()
             ids = rrf([x["id"] for x in lex], [x["id"] for x in vec], limit)
             if not ids:
-                return []
+                return [], diagnostics
             rows = await (
                 await db.execute(
-                    """SELECT id,title,body AS text,source,version,active,
-                         GREATEST(0,LEAST(1,1-(embedding <=> %s::vector))) AS semantic_score
-                       FROM copilot_clause
-                       WHERE id=ANY(%s) AND active AND embedding_model=%s""",
-                    (json.dumps(v), ids, self.embedder.model),
+                    f"""SELECT id,title,body AS text,source,version,active,
+                              department,jurisdiction,effective_from::text,effective_to::text,
+                              GREATEST(0,LEAST(1,1-(embedding <=> %s::vector))) AS semantic_score
+                       FROM copilot_clause WHERE id=ANY(%s) AND active
+                       AND embedding_model=%s AND {scope}""",
+                    (json.dumps(v), ids, self.embedder.model, *params),
                 )
             ).fetchall()
             qtokens = set(tokens(query))
@@ -174,4 +306,4 @@ class PgRetrieval:
                 ) / max(len(qtokens), 1)
                 score = 0.7 * coverage + 0.3 * float(row.pop("semantic_score"))
                 byid[row["id"]] = Clause(**row, relevance=round(score, 6))
-            return [byid[k] for k in ids if k in byid]
+            return [byid[k] for k in ids if k in byid], diagnostics

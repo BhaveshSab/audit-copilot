@@ -10,10 +10,11 @@ async def test_retrieval_and_exact_ids():
     r = DemoRetrieval()
     assert len(r.clauses) == 65
     assert sum(not c.active for c in r.clauses.values()) == 5
-    hits = await r.search("duplicate asset tags identity verification")
+    context = {"department": "finance", "jurisdiction": "IN-RJ", "audit_date": "2026-01-01"}
+    hits = await r.search("duplicate asset tags identity verification", policy_context=context)
     assert any(c.id.startswith("AF-06.") for c in hits)
-    assert await r.search("zyxwvutsrqponmlkjihg") == []
-    assert all(c.active for c in await r.search("obsolete archive staleversion01 only"))
+    assert await r.search("zyxwvutsrqponmlkjihg", policy_context=context) == []
+    assert all(c.active for c in await r.search("obsolete archive staleversion01 only", policy_context=context))
 
 
 def test_rrf():
