@@ -115,9 +115,9 @@ Expected normal path:
 
 **Why keep single-agent as the default?** The 50-case fixture set shows no multi-agent advantage, and fixture accuracy is poor for both modes. Multi-agent remains an opt-in comparison until real evaluated labels show a clear benefit.
 
-**What are the main limitations?** No live-provider or real-auditor evaluation has run. Fixture results are engineering checks only. Evidence and policy citations prove provenance, not entailment. The SQLite journal is local and not encrypted. The service is not production-hardened or multi-tenant.
+**What are the main limitations?** No live-provider output or real-auditor evaluation has run. Fixture results are engineering checks only. Evidence and policy citations prove provenance, not entailment. The SQLite journal is local and not encrypted. The service is not production-hardened or multi-tenant.
 
-**What is not done?** No production deployment, no staging/production migration, no real Redis integration run, no live model calls, and no independent second-labeller review.
+**What is not done?** No production deployment, no staging/production migration, no live model calls, and no independent second-labeller review. Real Redis integration tests passed against a remote TLS service. The live provider smoke is blocked because the provider account has no credits.
 
 ## Cleanup
 

@@ -6,8 +6,9 @@ Evidence-grounded audit investigations with **official MCP**, **PostgreSQL full-
 
 - **Implemented locally:** refusal gate, claim-level verbatim citation verification, 50 synthetic evaluation cases, digest-based stale-evidence checks, Redis-backed concurrency/rate limits and daily spend reservations, input-field allow-listing, and review UI support.
 - **Tested with fixtures:** see `docs/VERIFICATION.md` and the current run notes below. Fixture evaluations are engineering-only, not model-quality evidence.
-- **Not live-tested:** no live generation/embedding, distributed Redis service, production provider pricing, or real-policy adjudication has been verified.
-- **Not deployed:** no production deployment and no staging/production migration occurred. No live model charge was performed. Tested follow-up commits were pushed to the repository only after review; AssetFlow companion changes remain uncommitted locally in this session.
+- **Redis integration tested:** the 3 real-Redis tests passed against a remote TLS Redis service. The remote test timing was adjusted for network latency. CI now has a Redis service job for these tests.
+- **Live provider blocked:** the OpenAI key authenticates, but the account has no credits, so live embedding ingest and live generation did not run. No model charge was made. No live-model-quality claim exists.
+- **Not deployed:** no production deployment and no staging/production migration occurred. The AssetFlow companion change is committed locally on `feature/audit-copilot-integration` (`e852a1f`) and was not pushed.
 
 This service was built in `assetflow/audit-copilot/` on the existing Arena branch. AssetFlow's companion changes remain in the separate current AssetFlow working tree. No production migration or LLM charge was performed.
 
@@ -21,14 +22,14 @@ Interpret “phases 2–5” as: **2 retrieval/corpus; 3 evidence/policy agents 
 | Delegated JWT / scope / read-only agent tools | Yes, ADMIN/ASSET_MANAGER MVP | Denial, binding, unknown-tool and role tests |
 | 65 policy clauses (5 inactive) | Authored **demo** corpus with explicit department, jurisdiction, and effective-date metadata | Schema/ID/applicability tests; not real organizational policy |
 | Hybrid PostgreSQL FTS + pgvector | Yes, reciprocal-rank fusion | Executed on PostgreSQL-WASM with actual pgvector extension and deterministic fixture embeddings |
-| Semantic embeddings | OpenAI adapter | No live paid embedding call made |
+| Semantic embeddings | OpenAI adapter | Live embedding call failed with provider quota error (no credits); no embeddings ingested |
 | Separate evidence / policy / adjudicator capabilities | Yes | Source/quote validation, reference-denial, budget and timeout tests |
-| OpenAI + Gemini, transient retry/failover | Yes | Mock HTTP contract tests; **not live-provider verification** |
+| OpenAI + Gemini, transient retry/failover | Yes | Mock HTTP contract tests; provider key auth check passed, live call blocked by zero credits; **not live-provider verification** |
 | Human approval / reject / stale protection | Yes | Real API + DB test, UI tests, idempotent retry and ambiguous-response tests |
 | 50 cases (30 baseline + 20 stress), 40 retrieval queries, 10 unknown questions | Synthetic evaluation data + runner | Fixture harness executed; **not LLM accuracy evidence** |
 | Single / multi / no-retrieval ablation | Yes | Fixture execution proven; live model comparison pending |
-| Tokens / latency / cost | Usage trace + explicit-price calculation; Redis UTC-day reservation/settlement cap in live mode | Live calls fail closed without Redis and verified `COPILOT_PRICES_JSON`; not exercised against a real Redis/provider |
-| Docker / CI | Definitions included | Docker unavailable here; workflows not remotely executed |
+| Tokens / latency / cost | Usage trace + explicit-price calculation; Redis UTC-day reservation/settlement cap in live mode | Real Redis: 3/3 integration tests passed (shared concurrency/rate, spend reserve/settle, fail-closed without prices). Live provider call not executed |
+| Docker / CI | Definitions included; CI has offline + real-Redis jobs | Real-Redis tests passed locally against remote TLS Redis; GitHub workflow not remotely executed |
 
 **No claim that multiple agents improve accuracy. No claim that citation existence proves entailment.**
 
@@ -94,6 +95,14 @@ Live mode requires `COPILOT_REDIS_URL`. The global concurrency, per-user start w
 Replace both string placeholders with numeric rates verified against the provider/model contracts before starting live mode.
 
 The limit is shared across service instances using the same Redis key prefix and UTC-day spend bucket. Keep Redis private, durable enough for the intended risk, and monitored. The app will not make live model requests if Redis or verified prices are missing. Usage and reservation fields are included in internal investigation traces; prompts/secrets are not written into Redis.
+
+Before a live run, run the read-only readiness check. It loads `.env` if present, prints no secrets, and makes no paid calls:
+
+```bash
+python scripts/check_live_readiness.py
+```
+
+It checks config, price parsing, pgvector table/corpus rows, Redis ping, and provider key auth. It does not verify provider credits or output quality.
 
 ## Testing
 

@@ -159,3 +159,17 @@ All results below are deterministic/synthetic engineering checks only. **No resu
 5. The disposable runner overrides the ambient `PORT=0` with a valid config port before booting AssetFlow.
 
 See `docs/DEMO.md` for the local 5–7 minute walkthrough.
+
+## Live-environment checks (2026-12-17, later same day)
+
+Private values were added to the local workspace. Real credentials were moved out of the tracked `.env.example` into the git-ignored `.env`, and `.env.example` was restored to safe placeholders; no secret was committed.
+
+- **Real Redis integration: passed.** `tests/integration/test_real_redis_limits.py` ran against the configured TLS Redis service: **3 passed**. This covers shared concurrency/rate limits across two app instances, spend reservation/settlement across a client restart, and fail-closed behavior without verified prices. The test's slow fixture delay was raised from 0.3 s to 2.0 s because remote round-trip latency let the first request finish before the second acquire; the assertions were not changed.
+- **Dedicated policy database: schema ready, corpus empty.** The configured Neon PostgreSQL database has pgvector enabled. `schema.sql` created the `copilot_clause` table (0 rows). No AssetFlow migration was run, and no AssetFlow database was touched.
+- **Live provider smoke: blocked by provider quota.** The OpenAI key passed the free `GET /v1/models` auth check. Both a one-item embedding request and a minimal chat request returned HTTP 429 with `insufficient_quota` / `credit_balance_exhausted`. No embedding ingest ran, so the policy table stays empty. No live generation or embedding completed, and no provider cost was incurred.
+- **Readiness check:** `scripts/check_live_readiness.py` reports settings, prices, Redis, and provider auth as OK, and fails on the empty corpus. This matches the blocked live smoke.
+- **Primary suite after changes:** `pytest tests -q -rs` -> **67 passed, 3 skipped** (the 3 real-Redis tests skip unless `COPILOT_TEST_REDIS_URL` is set); Ruff -> **passed**.
+- **CI update:** added a `redis-integration` job with a Redis service container so the real-Redis tests run without external credentials. The workflow has not run remotely.
+- **AssetFlow patch sync:** `assetflow-integration.patch` was regenerated from AssetFlow commit `60565e0..e852a1f` (16 files, includes jurisdiction, DTO, tests, and harness fix). A reverse apply check against the AssetFlow branch passed.
+
+Still not done: live embedding ingest, live model call, bounded live evaluation, funded provider cost check, and independent second-labeller review.

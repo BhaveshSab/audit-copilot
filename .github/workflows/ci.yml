@@ -24,3 +24,27 @@ jobs:
           name: synthetic-fixture-evaluation-not-model-quality
           path: artifacts/evaluation.json
           retention-days: 7
+
+  redis-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 1s
+          --health-timeout 1s
+          --health-retries 30
+    env:
+      COPILOT_TEST_REDIS_URL: redis://127.0.0.1:6379/0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.lock && python -m pip install --no-deps -e .
+      - name: Real Redis concurrency, rate and spend limits
+        run: python -m pytest tests/integration/test_real_redis_limits.py -q

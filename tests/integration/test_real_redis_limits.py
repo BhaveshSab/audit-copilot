@@ -21,7 +21,9 @@ pytestmark = pytest.mark.skipif(not REDIS_URL, reason="run via scripts/run_redis
 
 class SlowFixtureLLM(FixtureLLM):
     async def generate(self, *args):
-        await asyncio.sleep(0.3)
+        # Hold the lease long enough to survive round-trip latency to a remote
+        # Redis; the local compose Redis responds much faster.
+        await asyncio.sleep(2.0)
         return await super().generate(*args)
 
 
