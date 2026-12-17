@@ -1,5 +1,6 @@
 import json
 import re
+from datetime import date
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -62,6 +63,18 @@ class Clause(Strict):
     version: str = "demo-v1"
     relevance: float = Field(default=1.0, ge=0, le=1)
     active: bool = True
+    department: str | None = None
+    jurisdiction: str | None = None
+    effective_from: str | None = None
+    effective_to: str | None = None
+
+    @model_validator(mode="after")
+    def valid_effective_dates(self):
+        start = date.fromisoformat(self.effective_from) if self.effective_from else None
+        end = date.fromisoformat(self.effective_to) if self.effective_to else None
+        if start and end and end < start:
+            raise ValueError("effective_to must not precede effective_from")
+        return self
 
     @field_validator("title", "text", "source")
     @classmethod
@@ -83,6 +96,31 @@ class Evidence(Strict):
         if contains_sensitive_text(json.dumps(value, sort_keys=True)):
             raise ValueError("Evidence contains a sensitive literal after projection")
         return value
+
+
+class AnalysisStatement(Strict):
+    statement: str = Field(min_length=1, max_length=2000)
+    kind: Literal["fact", "inference"]
+    evidence_ids: list[str] = Field(min_length=1, max_length=24)
+    clause_ids: list[str] = Field(default_factory=list, max_length=8)
+
+    @model_validator(mode="after")
+    def inference_has_policy_context(self):
+        if self.kind == "inference" and not self.clause_ids:
+            raise ValueError("Inferences require at least one policy clause ID")
+        return self
+
+
+class DiscrepancyAnalysis(Strict):
+    statements: list[AnalysisStatement] = Field(max_length=48)
+
+
+class ReviewPacket(Strict):
+    summary: str = Field(min_length=1, max_length=4000)
+    key_findings: list[str] = Field(max_length=12)
+    unresolved_questions: list[str] = Field(max_length=16)
+    evidence_ids: list[str] = Field(max_length=24)
+    clause_ids: list[str] = Field(max_length=8)
 
 
 class Citation(Strict):
@@ -137,7 +175,7 @@ class Finding(Strict):
     confidence: float = Field(ge=0, le=1)
     recommended_action: str = Field(max_length=2000)
     refused: bool = False
-    refusal_reason: Literal["empty_evidence", "low_relevance", "conflicting_evidence", "model_insufficient"] | None = None
+    refusal_reason: Literal["empty_evidence", "low_relevance", "conflicting_evidence", "missing_policy_context", "model_insufficient"] | None = None
 
     @model_validator(mode="after")
     def grounded(self):

@@ -25,6 +25,9 @@ class DemoAssetFlow:
             "assetId": "demo-asset",
             "result": self.mark,
             "updatedAt": self.version,
+            "department": "finance",
+            "jurisdiction": "IN-RJ",
+            "auditDate": "2026-01-01",
         }
 
     async def tool(self, name, args):

@@ -33,6 +33,14 @@ class EmptyGateway:
         return {"items": []} if name in {"get_allocation_history", "get_activity"} else {}
 
 
+class MissingPolicyContextGateway(DemoAssetFlow):
+    async def tool(self, name, args):
+        data = await super().tool(name, args)
+        if name == "get_audit_item":
+            data = {key: value for key, value in data.items() if key not in {"department", "jurisdiction", "auditDate"}}
+        return data
+
+
 class ConflictingGateway(DemoAssetFlow):
     async def tool(self, name, args):
         data = await super().tool(name, args)
@@ -46,6 +54,7 @@ class ConflictingGateway(DemoAssetFlow):
     [
         (DemoAssetFlow, EmptyRetrieval, "low_relevance"),
         (DemoAssetFlow, LowScoreRetrieval, "low_relevance"),
+        (MissingPolicyContextGateway, DemoRetrieval, "missing_policy_context"),
         (EmptyGateway, DemoRetrieval, "empty_evidence"),
         (ConflictingGateway, DemoRetrieval, "conflicting_evidence"),
     ],
@@ -64,7 +73,11 @@ async def test_configured_threshold_controls_pre_model_gate():
 
     class BorderlineRetrieval:
         async def search(self, query, limit=5):
-            return [Clause(id="borderline", title="custody", text="human review", source="fixture", relevance=0.4)]
+            return [Clause(
+                id="borderline", title="custody", text="human review", source="fixture",
+                relevance=0.4, department="ALL", jurisdiction="ALL",
+                effective_from="2020-01-01", effective_to=None,
+            )]
 
     accepted = await investigate(
         ARGS, DemoAssetFlow(), BorderlineRetrieval(), FixtureLLM(), relevance_threshold=0.3

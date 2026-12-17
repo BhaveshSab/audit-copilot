@@ -6,15 +6,19 @@ from collections import defaultdict
 
 from .assetflow import digest, project
 from .models import (
+    AnalysisStatement,
     Citation,
     Claim,
+    DiscrepancyAnalysis,
     Evidence,
     EvidenceReport,
     Fact,
     Finding,
     PolicyRef,
     PolicyReport,
+    ReviewPacket,
 )
+from .retrieval import filter_applicable_clauses
 
 
 REQUIRED_EVIDENCE_FIELDS = {
@@ -119,15 +123,49 @@ class EvidenceAgent:
         return evidence, report
 
 
+def policy_context_from_evidence(evidence):
+    item = next((row.data for row in evidence if row.tool == "get_audit_item"), {})
+    return {
+        "department": item.get("department"),
+        "jurisdiction": item.get("jurisdiction"),
+        "audit_date": item.get("auditDate") or item.get("auditedAt"),
+    }
+
+
+async def search_applicable_policies(retrieval, query, policy_context):
+    if hasattr(retrieval, "search_with_diagnostics"):
+        hits, diagnostics = await retrieval.search_with_diagnostics(
+            query, policy_context=policy_context
+        )
+    else:
+        try:
+            hits = await retrieval.search(query, policy_context=policy_context)
+        except TypeError:
+            hits = await retrieval.search(query)
+        hits, diagnostics = filter_applicable_clauses(hits, policy_context)
+    # Defense in depth for custom/test retrievers: independently enforce scope.
+    checked, extra = filter_applicable_clauses(hits, policy_context)
+    diagnostics = {
+        **diagnostics,
+        "excluded": diagnostics.get("excluded", []) + extra.get("excluded", []),
+        "missing_context_fields": sorted(set(
+            diagnostics.get("missing_context_fields", []) + extra.get("missing_context_fields", [])
+        )),
+    }
+    return checked, diagnostics
+
+
 class PolicyAgent:
     """Has retrieval, no AssetFlow/MCP gateway."""
 
     def __init__(self, retrieval, llm):
         self.retrieval, self.llm = retrieval, llm
 
-    async def retrieve(self, query, threshold):
-        hits = await self.retrieval.search(query)
-        return [c for c in hits if c.active and c.relevance >= threshold], hits
+    async def retrieve(self, query, threshold, policy_context):
+        hits, diagnostics = await search_applicable_policies(
+            self.retrieval, query, policy_context
+        )
+        return [c for c in hits if c.active and c.relevance >= threshold], diagnostics
 
     async def summarize(self, clauses):
         report = await self.llm.generate(
@@ -141,8 +179,12 @@ class PolicyAgent:
                 raise ValueError("Policy quote is not in retrieved clause")
         return report
 
-    async def run(self, query, threshold=0.0):
-        clauses, _ = await self.retrieve(query, threshold)
+    async def run(self, query, threshold=0.0, policy_context=None):
+        clauses, diagnostics = await self.retrieve(query, threshold, policy_context)
+        if diagnostics.get("missing_context_fields"):
+            raise RoleRefusal("Policy research requires department, jurisdiction, and audit date")
+        if not clauses:
+            raise RoleRefusal("Policy research found no applicable clause above threshold")
         report = await self.summarize(clauses)
         return clauses, report
 
@@ -171,6 +213,66 @@ class Adjudicator:
         return verify_claims(finding, evidence_sources, clauses)
 
 
+class RoleRefusal(ValueError):
+    """A bounded role declined because required grounded inputs are absent."""
+
+
+class DiscrepancyAnalyst:
+    """Compares structured evidence and policy; has no tools or retrieval."""
+
+    def __init__(self, llm):
+        self.llm = llm
+
+    async def run(self, evidence_report, policy_report, evidence_sources, clauses):
+        if not evidence_report.facts:
+            raise RoleRefusal("Discrepancy analysis requires evidence facts")
+        if not policy_report.refs or not clauses:
+            raise RoleRefusal("Discrepancy analysis requires applicable policy clauses")
+        analysis = await self.llm.generate(
+            "Discrepancy analysis: compare only supplied facts and policy. Label each statement fact or inference; every fact must cite evidence IDs, every inference must cite evidence and clause IDs. Do not decide or apply an audit mark.",
+            {
+                "evidence_report": evidence_report.model_dump(),
+                "policy_report": policy_report.model_dump(),
+            },
+            DiscrepancyAnalysis,
+        )
+        evidence_ids = {row.id for row in evidence_sources}
+        clause_ids = {row.id for row in clauses}
+        for statement in analysis.statements:
+            if not set(statement.evidence_ids) <= evidence_ids:
+                raise ValueError("Discrepancy analysis cited unknown evidence")
+            if not set(statement.clause_ids) <= clause_ids:
+                raise ValueError("Discrepancy analysis cited unknown policy clause")
+        return analysis
+
+
+class ReviewPacketAgent:
+    """Summarizes a grounded proposal; it has no tool or approval capability."""
+
+    def __init__(self, llm):
+        self.llm = llm
+
+    async def run(self, evidence, finding, analysis, unresolved_questions):
+        if not evidence and not finding.refused:
+            raise RoleRefusal("Review packet requires evidence or a structured refusal")
+        packet = await self.llm.generate(
+            "Review packet: prepare a concise human-review summary only. Preserve uncertainty and unresolved questions. Never approve, reject, or apply a decision.",
+            {
+                "evidence": [row.model_dump() for row in evidence],
+                "finding": finding.model_dump(),
+                "analysis": analysis.model_dump(),
+                "unresolved_questions": unresolved_questions,
+            },
+            ReviewPacket,
+        )
+        if not set(packet.evidence_ids) <= {row.id for row in evidence}:
+            raise ValueError("Review packet cited unknown evidence")
+        known_clauses = {ref.clause_id for ref in finding.policy_refs}
+        if not set(packet.clause_ids) <= known_clauses:
+            raise ValueError("Review packet cited unknown policy clause")
+        return packet
+
+
 def verify_claims(finding, evidence_sources, clauses):
     evidence_by_id = {x.id: _source_text(x.data) for x in evidence_sources}
     clause_by_id = {x.id: x.text for x in clauses}
@@ -196,7 +298,7 @@ def verify_claims(finding, evidence_sources, clauses):
     return finding.model_copy(update={"claims": checked})
 
 
-def _refusal(reason, evidence, clauses, conflicts=None):
+def _refusal(reason, evidence, clauses, conflicts=None, retrieval_diagnostics=None):
     finding = Finding(
         category="insufficient_evidence",
         result=None,
@@ -204,6 +306,7 @@ def _refusal(reason, evidence, clauses, conflicts=None):
             "empty_evidence": "No material audit evidence was available.",
             "low_relevance": "No policy clause met the configured relevance threshold.",
             "conflicting_evidence": "The collected records contain conflicting values for the same record.",
+            "missing_policy_context": "Applicable policy context is missing; department, jurisdiction, and audit date must be available.",
         }[reason],
         evidence_ids=[],
         policy_refs=[],
@@ -220,31 +323,41 @@ def _refusal(reason, evidence, clauses, conflicts=None):
         "clauses": [c.model_dump() for c in clauses],
         "evidence_report": EvidenceReport(facts=[], summary="Not generated: pre-model refusal.").model_dump(),
         "policy_report": PolicyReport(refs=[], summary="Not generated: pre-model refusal.").model_dump(),
+        "discrepancy_analysis": DiscrepancyAnalysis(statements=[]).model_dump(),
+        "review_packet": None,
+        "retrieval_diagnostics": retrieval_diagnostics or {},
         "conflicts": conflicts or [],
     }
 
 
 async def _preflight(args, gateway, retrieval, relevance_threshold):
-    evidence, raw_clauses = await asyncio.gather(
-        EvidenceAgent(gateway, None).collect(args),
-        retrieval.search(args.question),
+    evidence = await EvidenceAgent(gateway, None).collect(args)
+    policy_context = policy_context_from_evidence(evidence)
+    raw_clauses, diagnostics = await search_applicable_policies(
+        retrieval, args.question, policy_context
     )
     clauses = [c for c in raw_clauses if c.active and c.relevance >= relevance_threshold]
     if not _has_material_evidence(evidence):
-        return evidence, raw_clauses, clauses, _refusal("empty_evidence", evidence, clauses)
+        refusal = _refusal("empty_evidence", evidence, clauses, retrieval_diagnostics=diagnostics)
+        return evidence, raw_clauses, clauses, diagnostics, refusal
+    if diagnostics.get("missing_context_fields"):
+        refusal = _refusal("missing_policy_context", evidence, clauses, retrieval_diagnostics=diagnostics)
+        return evidence, raw_clauses, clauses, diagnostics, refusal
     if not clauses:
-        return evidence, raw_clauses, clauses, _refusal("low_relevance", evidence, raw_clauses)
+        refusal = _refusal("low_relevance", evidence, raw_clauses, retrieval_diagnostics=diagnostics)
+        return evidence, raw_clauses, clauses, diagnostics, refusal
     conflicts = conflicting_facts(evidence)
     if conflicts:
-        return evidence, raw_clauses, clauses, _refusal(
-            "conflicting_evidence", evidence, clauses, conflicts
+        refusal = _refusal(
+            "conflicting_evidence", evidence, clauses, conflicts, diagnostics
         )
-    return evidence, raw_clauses, clauses, None
+        return evidence, raw_clauses, clauses, diagnostics, refusal
+    return evidence, raw_clauses, clauses, diagnostics, None
 
 
 async def investigate(args, gateway, retrieval, llm, seconds=90, relevance_threshold=0.45):
     async with asyncio.timeout(seconds):
-        evidence, raw_clauses, clauses, refused = await _preflight(
+        evidence, raw_clauses, clauses, diagnostics, refused = await _preflight(
             args, gateway, retrieval, relevance_threshold
         )
         if refused:
@@ -253,7 +366,13 @@ async def investigate(args, gateway, retrieval, llm, seconds=90, relevance_thres
             EvidenceAgent(gateway, llm).summarize(evidence),
             PolicyAgent(retrieval, llm).summarize(clauses),
         )
+        analysis = await DiscrepancyAnalyst(llm).run(er, pr, evidence, clauses)
         finding = await Adjudicator(llm).run(er, pr, evidence, clauses)
+        unresolved = [
+            "Confirm physical presence and identity with an authorized auditor.",
+            "Resolve any remaining discrepancy before applying the proposed mark.",
+        ] if not finding.refused else [finding.recommended_action]
+        packet = await ReviewPacketAgent(llm).run(evidence, finding, analysis, unresolved)
         return {
             "states": ["CREATED", "COLLECTING", "ADJUDICATING", "REFUSED" if finding.refused else "AWAITING_REVIEW"],
             "finding": finding.model_dump(),
@@ -261,6 +380,9 @@ async def investigate(args, gateway, retrieval, llm, seconds=90, relevance_thres
             "clauses": [c.model_dump() for c in clauses],
             "evidence_report": er.model_dump(),
             "policy_report": pr.model_dump(),
+            "discrepancy_analysis": analysis.model_dump(),
+            "review_packet": packet.model_dump(),
+            "retrieval_diagnostics": diagnostics,
             "conflicts": [],
         }
 
@@ -268,7 +390,7 @@ async def investigate(args, gateway, retrieval, llm, seconds=90, relevance_thres
 async def investigate_single(args, gateway, retrieval, llm, seconds=90, relevance_threshold=0.45):
     """One-generation baseline with exactly the same deterministic preflight."""
     async with asyncio.timeout(seconds):
-        evidence, raw_clauses, clauses, refused = await _preflight(
+        evidence, raw_clauses, clauses, diagnostics, refused = await _preflight(
             args, gateway, retrieval, relevance_threshold
         )
         if refused:
@@ -307,6 +429,9 @@ async def investigate_single(args, gateway, retrieval, llm, seconds=90, relevanc
             "clauses": [c.model_dump() for c in clauses],
             "evidence_report": evidence_report.model_dump(),
             "policy_report": policy_report.model_dump(),
+            "discrepancy_analysis": {"statements": []},
+            "review_packet": None,
+            "retrieval_diagnostics": diagnostics,
             "conflicts": [],
         }
 
@@ -328,6 +453,33 @@ class FixtureLLM:
             return PolicyReport(
                 refs=[PolicyRef(clause_id=c["id"], quote=c["text"]) for c in payload[:2]],
                 summary="Authored demonstration policies, not organizational authority.",
+            )
+        if schema is DiscrepancyAnalysis:
+            er, pr = payload["evidence_report"], payload["policy_report"]
+            statements = [
+                AnalysisStatement(
+                    statement=fact["quote"], kind="fact",
+                    evidence_ids=[fact["evidence_id"]], clause_ids=[]
+                ) for fact in er["facts"]
+            ]
+            if er["facts"] and pr["refs"]:
+                statements.append(AnalysisStatement(
+                    statement="The evidence should be reviewed under the retrieved policy; it does not establish a final physical outcome.",
+                    kind="inference",
+                    evidence_ids=[er["facts"][0]["evidence_id"]],
+                    clause_ids=[pr["refs"][0]["clause_id"]],
+                ))
+            return DiscrepancyAnalysis(statements=statements)
+        if schema is ReviewPacket:
+            finding = payload["finding"]
+            evidence = payload["evidence"]
+            analysis = payload["analysis"]
+            return ReviewPacket(
+                summary=finding["cause"],
+                key_findings=[row["statement"] for row in analysis["statements"][:8]],
+                unresolved_questions=payload["unresolved_questions"],
+                evidence_ids=[row["id"] for row in evidence],
+                clause_ids=[row["clause_id"] for row in finding["policy_refs"]],
             )
         er, pr = payload["evidence_report"], payload["policy_report"]
         if not pr["refs"] or not er["facts"]:
