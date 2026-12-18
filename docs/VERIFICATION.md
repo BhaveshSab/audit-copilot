@@ -286,7 +286,8 @@ No live embedding ingest, generation, retrieval evaluation, or live model call r
 - **Remote CI did run:** push run `50117923225` for commit `925a82e` completed with conclusion `failure` and **zero jobs**. The workflow name fell back to `.github/workflows/ci.yml`. Root cause: `ASSETFLOW_ROOT: ${{ runner.temp }}/assetflow` in job-level `env`, where GitHub Actions does not allow the `runner` context. Fixed to the literal `/tmp/audit-copilot-assetflow`.
 - Earlier remote run `50067399751` at `91b25aa` succeeded for both then-existing jobs: `offline` and `redis-integration`.
 - AssetFlow and Audit Copilot repositories are public, so the CI job can clone the pinned AssetFlow base without a token. The companion patch applies cleanly to the pinned base.
-- Follow-up remote run `50259745868` at `400fe7f` executed all three jobs after the workflow fix: `redis-integration` and `integration-probe` passed; `offline` failed only because a new exact float assertion (`0.833333333333333` vs `5/6`) differed by platform/Python 3.11 summation. The assertion was changed to an approximate comparison; the final run result is recorded in the final report.
+- Follow-up remote run `50259745868` at `400fe7f` executed all three jobs after the workflow fix: `redis-integration` and `integration-probe` passed; `offline` failed only because float equality assertions (`0.833333333333333` vs `5/6`, then `0.8124999999999997` vs `0.8125`) differed by platform/Python 3.11 summation. Those assertions were changed to approximate comparisons in `d58424b` and `6dd6c33`.
+- Final remote run `50260548830` at `6dd6c33` completed **success**: `offline`, `redis-integration`, and `integration-probe` all passed. GitHub emitted only Node.js 20 action deprecation warnings.
 
 ### Repository cleanup
 

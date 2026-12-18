@@ -29,7 +29,7 @@ Interpret “phases 2–5” as: **2 retrieval/corpus; 3 evidence/policy agents 
 | 50 cases (30 baseline + 20 stress), 40 retrieval queries, 10 unknown questions | Synthetic evaluation data + runner | Fixture harness executed; **not LLM accuracy evidence** |
 | Single / multi / no-retrieval ablation | Yes | Fixture execution proven; live model comparison pending |
 | Tokens / latency / cost | Usage trace + explicit-price calculation; Redis UTC-day reservation/settlement cap in live mode | Real Redis: 3/3 integration tests passed (shared concurrency/rate, spend reserve/settle, fail-closed without prices). Live provider call not executed |
-| Docker / CI | Definitions included; CI has offline, real-Redis and disposable integration-probe jobs | Offline and real-Redis jobs passed remotely at `91b25aa`; integration-probe passed locally with fixtures; remote run at `925a82e` failed before jobs started because of an invalid job-level `runner.temp` expression (fixed) |
+| Docker / CI | Definitions included; CI has offline, real-Redis and disposable integration-probe jobs | All three jobs passed remotely at `6dd6c33` (run `50260548830`); earlier run at `925a82e` failed before jobs started because of an invalid job-level `runner.temp` expression (fixed) |
 
 **No claim that multiple agents improve accuracy. No claim that citation existence proves entailment.**
 
