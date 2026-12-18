@@ -47,45 +47,69 @@ def check_prices(settings):
         data = json.loads(raw)
     except json.JSONDecodeError:
         return False, "COPILOT_PRICES_JSON is not valid JSON"
-    for provider in [settings.provider, settings.fallback]:
-        if not provider:
-            continue
+    embedding_provider = settings.embedding_provider or settings.provider
+    chat_providers = {p for p in [settings.provider, settings.fallback] if p}
+    for provider in sorted(chat_providers | {embedding_provider}):
         rates = data.get(provider)
         if not isinstance(rates, dict):
             return False, f"no rates for provider {provider}"
-        try:
-            values = (
-                float(rates["input_per_million"]),
-                float(rates["output_per_million"]),
-            )
-        except (KeyError, TypeError, ValueError):
-            return False, f"rates for {provider} need input_per_million and output_per_million"
-        if not all(math.isfinite(v) and v >= 0 for v in values):
-            return False, f"rates for {provider} must be finite and non-negative"
-    return True, "prices parsed for configured providers"
+        required = []
+        if provider in chat_providers:
+            required += ["input_per_million", "output_per_million"]
+        if provider == embedding_provider:
+            required += ["embedding_input_per_million"]
+        for field in required:
+            try:
+                value = float(rates[field])
+            except (KeyError, TypeError, ValueError):
+                return False, f"rates for {provider} need {field}"
+            if not math.isfinite(value) or value < 0:
+                return False, f"rates for {provider} {field} must be finite and non-negative"
+    return True, "prices parsed for chat and embedding providers"
 
 
-def check_database(dsn):
+def check_database(dsn, expected_dim=1536):
     import psycopg
 
     with psycopg.connect(dsn, connect_timeout=20) as db:
+        db.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
         table = db.execute(
             "SELECT to_regclass('public.copilot_clause')::text"
         ).fetchone()[0]
         if table is None:
             return False, "table copilot_clause is missing; apply schema.sql"
         vector = db.execute(
-            "SELECT count(*) FROM pg_extension WHERE extname='vector'"
-        ).fetchone()[0]
+            "SELECT extversion FROM pg_extension WHERE extname='vector'"
+        ).fetchone()
+        columns = dict(
+            db.execute(
+                "SELECT attname, format_type(atttypid, atttypmod) "
+                "FROM pg_attribute WHERE attrelid='public.copilot_clause'::regclass "
+                "AND attnum>0 AND NOT attisdropped "
+                "AND attname IN ('embedding','search')"
+            ).fetchall()
+        )
         rows = db.execute("SELECT count(*) FROM copilot_clause").fetchone()[0]
         active = db.execute(
             "SELECT count(*) FROM copilot_clause WHERE active"
         ).fetchone()[0]
-    if not vector:
+    if vector is None:
         return False, "pgvector extension is missing"
+    embedding_type = columns.get("embedding")
+    expected_type = f"vector({expected_dim})"
+    if embedding_type != expected_type:
+        return False, f"embedding column is {embedding_type}, expected {expected_type}"
+    if columns.get("search") != "tsvector":
+        return False, f"search column is {columns.get('search')}, expected tsvector"
     if rows == 0:
-        return False, "copilot_clause is empty; run python -m audit_copilot.ingest --allow-paid-embeddings"
-    return True, f"pgvector ok, {rows} clauses ({active} active)"
+        return False, (
+            f"pgvector {vector[0]} ok, embedding {embedding_type}; copilot_clause is empty; "
+            "run python -m audit_copilot.ingest --allow-paid-embeddings"
+        )
+    return True, (
+        f"pgvector {vector[0]} ok, embedding {embedding_type}, "
+        f"{rows} clauses ({active} active)"
+    )
 
 
 async def check_redis(url):
@@ -239,7 +263,7 @@ async def run(env_file):
 
     if settings.database_url:
         try:
-            ok, detail = check_database(settings.database_url)
+            ok, detail = check_database(settings.database_url, settings.embedding_dim)
         except Exception as exc:
             ok, detail = False, f"{type(exc).__name__}: {str(exc)[:160]}"
         record("database", ok, detail)

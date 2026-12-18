@@ -40,11 +40,6 @@ def create_app(
     s = settings or Settings.env()
     store = Store(s.state_path)
     demo = DemoAssetFlow()
-    retrieval = retrieval or (
-        DemoRetrieval()
-        if s.mode == "demo"
-        else PgRetrieval(s.database_url, make_embedder(s))
-    )
     app = FastAPI(title="AssetFlow Audit Copilot", version="0.1.0", docs_url="/docs")
     app.state.store = store
     app.state.demo = demo
@@ -61,6 +56,19 @@ def create_app(
     else:
         raise ValueError("Redis-backed distributed limits are required outside demo mode")
     app.state.limits = shared_limits
+    retrieval = retrieval or (
+        DemoRetrieval()
+        if s.mode == "demo"
+        else PgRetrieval(
+            s.database_url,
+            make_embedder(
+                s,
+                spend_limiter=shared_limits
+                if isinstance(shared_limits, RedisLimits)
+                else None,
+            ),
+        )
+    )
 
     async def close_limits_client():
         if isinstance(shared_limits, RedisLimits):

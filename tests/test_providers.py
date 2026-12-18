@@ -3,8 +3,8 @@ import json
 import httpx
 import pytest
 from audit_copilot.config import Settings
-from audit_copilot.models import EvidenceReport
-from audit_copilot.providers import LLM, Budget
+from audit_copilot.models import EvidenceReport, Finding
+from audit_copilot.providers import LLM, Budget, strict_json_schema
 from audit_copilot.retrieval import (
     EmbeddingProviderError,
     GeminiEmbedder,
@@ -25,7 +25,14 @@ async def test_provider_contract(provider):
         text = json.dumps({"facts": [], "summary": "No evidence"})
         assert "test-not-real" not in req.url.query.decode()
         if provider == "openai":
-            assert body["response_format"]["type"] == "json_object"
+            fmt = body["response_format"]
+            assert fmt["type"] == "json_schema"
+            assert fmt["json_schema"]["strict"] is True
+            assert fmt["json_schema"]["schema"]["additionalProperties"] is False
+            assert set(fmt["json_schema"]["schema"]["required"]) == {
+                "facts",
+                "summary",
+            }
             return httpx.Response(
                 200,
                 json={
@@ -34,6 +41,15 @@ async def test_provider_contract(provider):
                 },
             )
         assert req.headers["x-goog-api-key"] == "test-not-real"
+        config = body["generationConfig"]
+        assert config["responseMimeType"] == "application/json"
+        assert config["responseJsonSchema"]["additionalProperties"] is False
+        assert set(config["responseJsonSchema"]["required"]) == {
+            "facts",
+            "summary",
+        }
+        assert config["maxOutputTokens"] == 8192
+        assert config["thinkingConfig"] == {"thinkingLevel": "minimal"}
         return httpx.Response(
             200,
             json={
@@ -48,13 +64,32 @@ async def test_provider_contract(provider):
     assert llm.budget.usage[0]["cost_usd"] is None
 
 
+def test_strict_json_schema_keeps_structure_and_omits_limits():
+    schema = strict_json_schema(Finding.model_json_schema())
+    encoded = json.dumps(schema)
+    for key in (
+        "maxItems",
+        "minLength",
+        "maxLength",
+        "minimum",
+        "maximum",
+        "title",
+    ):
+        assert f'"{key}"' not in encoded
+    assert schema["additionalProperties"] is False
+    assert set(schema["required"]) == set(schema["properties"])
+    claim = schema["$defs"]["Claim"]
+    assert claim["additionalProperties"] is False
+    assert set(claim["required"]) == set(claim["properties"])
+
+
 async def test_transient_failover():
     counts = {"openai": 0, "gemini": 0}
 
     def handle(req):
         if req.url.host == "api.openai.com":
             counts["openai"] += 1
-            return httpx.Response(429, json={})
+            return httpx.Response(503, json={})
         counts["gemini"] += 1
         return httpx.Response(
             200,
@@ -71,7 +106,24 @@ async def test_transient_failover():
 
     llm = LLM(Settings(fallback="gemini"), transport=httpx.MockTransport(handle))
     assert (await llm.generate("Evidence", [], EvidenceReport)).summary == "Fallback"
-    assert counts == {"openai": 2, "gemini": 1}
+    assert counts == {"openai": 3, "gemini": 1}
+
+
+async def test_rate_limit_stops_immediately_without_retry_or_failover():
+    counts = {"openai": 0, "gemini": 0}
+
+    def handle(req):
+        if req.url.host == "api.openai.com":
+            counts["openai"] += 1
+            return httpx.Response(429, json={})
+        counts["gemini"] += 1
+        return httpx.Response(200, json={})
+
+    llm = LLM(Settings(fallback="gemini"), transport=httpx.MockTransport(handle))
+    with pytest.raises(httpx.HTTPStatusError) as exc:
+        await llm.generate("Evidence", [], EvidenceReport)
+    assert exc.value.response.status_code == 429
+    assert counts == {"openai": 1, "gemini": 0}
 
 
 async def test_auth_and_schema_failures_not_retried():
@@ -123,10 +175,9 @@ async def test_gemini_embedder_batch_contract():
             "alpha",
             "beta",
         ]
-        assert body["requests"][0]["embedContentConfig"] == {
-            "outputDimensionality": 4,
-            "taskType": "RETRIEVAL_DOCUMENT",
-        }
+        assert body["requests"][0]["outputDimensionality"] == 4
+        assert body["requests"][0]["taskType"] == "RETRIEVAL_DOCUMENT"
+        assert "embedContentConfig" not in body["requests"][0]
         seen.append(body)
         return httpx.Response(
             200,
@@ -153,7 +204,7 @@ async def test_gemini_embedder_batch_contract():
 async def test_gemini_embedder_query_task_and_embedding_2():
     def handle(req):
         body = json.loads(req.content)
-        config = body["requests"][0]["embedContentConfig"]
+        config = body["requests"][0]
         if "gemini-embedding-2" in req.url.path:
             assert "taskType" not in config
         else:
@@ -204,13 +255,13 @@ async def test_gemini_embedder_rejects_invalid_responses():
         await broken.embed(["alpha"])
 
 
-async def test_gemini_embedder_retries_rate_limit_once():
+async def test_gemini_embedder_retries_server_error_once():
     calls = []
 
     def handle(req):
         calls.append(req.url.path)
         if len(calls) == 1:
-            return httpx.Response(429, json={"error": "rate limited"})
+            return httpx.Response(503, json={"error": "temporary failure"})
         return httpx.Response(200, json={"embeddings": [{"values": [3, 4, 0, 0]}]})
 
     embedder = GeminiEmbedder(
@@ -267,7 +318,7 @@ async def test_gemini_embedder_errors_are_safe_and_not_retried():
     )
     with pytest.raises(EmbeddingProviderError, match="HTTP 429") as exc:
         await limited.embed(["alpha"])
-    assert len(calls) == 2
+    assert len(calls) == 1
     assert "test-key-value" not in str(exc.value)
 
 

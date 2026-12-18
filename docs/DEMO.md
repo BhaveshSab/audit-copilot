@@ -67,7 +67,13 @@ Read-only live readiness check (optional; loads private `.env` if present, makes
 .venv/bin/python scripts/check_live_readiness.py
 ```
 
-It checks configuration and prices, the pgvector table row count, Redis ping, and free model-list listings for the configured chat and embedding models. It does not verify credits, quota, or live model output.
+It checks configuration and chat + embedding prices, pgvector version and `vector(1536)` column/row count, Redis ping, and free model-list listings for the configured chat and embedding models (`gemini-3.5-flash-lite` and `gemini-embedding-001` by default). It does not verify credits, quota, or live model output. A bounded synthetic live smoke is separate and explicit opt-in:
+
+```bash
+python scripts/run_live_smoke.py --allow-live-calls
+```
+
+It requires `--allow-live-calls`, live mode, Gemini chat and embedding providers, an empty fallback, single-agent mode, and a daily cap at or below USD 1. It writes `artifacts/live-smoke.json` (ignored) and prints a safe summary without secrets or prompts. Do not run it against real evidence or prefill the database with non-synthetic policies.
 
 ## Synthetic demo data and expected outputs
 
@@ -76,12 +82,25 @@ It checks configuration and prices, the pgvector table row count, Redis ping, an
 - `FixtureLLM` returns a fixed reviewable proposal and refuses when grounded context is absent. It is a plumbing fixture, not a trained classifier.
 
 Expected normal path:
-1. Submit `demo` with cycle `demo-cycle`, item `demo-item`, and a synthetic custody question.
+1. Submit `demo` with cycle `demo-cycle`, item `demo-item`, and the synthetic question `approved transfer custody evidence effective dates physical presence` (the prefilled question can produce the low-relevance refusal instead).
 2. The investigation returns `AWAITING_REVIEW`.
 3. The UI shows allow-listed evidence records with SHA-256 hashes, applicable policy clauses, claim-level citations, and a clearly marked fixture-only result.
 4. Enter a nonempty human review note and approve. The state becomes `APPLIED`.
 5. Submit the identical approval again. The response returns the same receipt and does not create a second write.
 6. Reject a fresh proposal instead of approving it. The state becomes `REJECTED`, and a later approve attempt returns `409`.
+
+## Synthetic demo visuals
+
+Genuine browser captures of the demo UI are stored in `docs/assets/`:
+
+![Synthetic demo walkthrough](assets/demo.gif)
+
+- `demo-01-start.png` — start screen in synthetic demo mode
+- `demo-02-investigation.png` — fixed fixture proposal with evidence and policy citation
+- `demo-03-review.png` — human review note before approval
+- `demo-04-approved.png` — applied synthetic receipt
+
+The demo GIF has four frames (2 seconds each, looping) made from those captures. They use the in-memory fixture LLM and synthetic records only; the `demo` token is masked, no API keys or secrets appear, and no live provider call was made for the screenshots.
 
 ## Refusal and failure examples
 
@@ -128,13 +147,13 @@ Expected normal path:
 
 **What prevents duplicate writes on retry?** AssetFlow checks the idempotency receipt and request hash inside a transaction. The same key and body replay the stored receipt; a different body with the same key conflicts. Unknown responses stay retryable with the same stored key and body.
 
-**What are the cost guardrails?** Per-investigation time, call, input, and output bounds, plus Redis-backed shared concurrency, per-user start limits, and a UTC-day spend cap. Live calls reserve cost before the request and settle from recorded usage; unknown usage consumes the full reservation. Missing Redis or verified prices fails closed.
+**What are the cost guardrails?** Per-investigation time, call, input, and output bounds, plus Redis-backed shared concurrency, per-user start limits, and a UTC-day spend cap covering both chat and embedding calls. Live calls reserve cost before the request and settle from recorded usage; unknown embedding usage or failed requests can consume the full reservation. 429 stops immediately without retry or failover; only transient 5xx/transport errors get bounded retries. Missing Redis or verified chat/embedding prices fails closed.
 
 **Why keep single-agent as the default?** The 50-case fixture set shows no multi-agent advantage, and fixture accuracy is poor for both modes. Multi-agent remains an opt-in comparison until real evaluated labels show a clear benefit.
 
 **What are the main limitations?** No live-provider output or real-auditor evaluation has run. Fixture results are engineering checks only. Evidence and policy citations prove provenance, not entailment. The SQLite journal is local and not encrypted. The service is not production-hardened or multi-tenant.
 
-**What is not done?** No production deployment, no staging/production migration, no live model calls, and no independent second-labeller review. Real Redis integration tests passed against a remote TLS service. The live provider smoke is blocked: both Gemini chat and Gemini embedding adapters exist, but the policy database is still empty, no live embedding ingest has run, and embedding API usage is not included in the Redis daily spend cap. The free Gemini model-list check passed, but quota and live output quality remain unverified.
+**What is not done?** No production deployment, no staging/production migration, no full live evaluation, and no independent second-labeller review. Real Redis integration tests (4/4) passed against a remote TLS service. A bounded synthetic live smoke passed on 2026-12-18 with 65 synthetic clauses ingested, one synthetic investigation, and three pre-model refusal checks; see `docs/VERIFICATION.md` for usage, latency, citations, and USD 0.316194 total conservative Redis cap accounting (free-tier billing is operator-confirmed, not invoice-verified). The remaining blockers are the unavailable second independent labeller (labels stay `synthetic, single labeller`), unapproved full live evaluation, and held pgvector iterative-scan benchmark and claim-support verifier. The AssetFlow branch `feature/audit-copilot-integration` remains local-only at `e852a1f`, and the exposed OpenAI key was revoked by the operator and never used.
 
 ## Cleanup
 

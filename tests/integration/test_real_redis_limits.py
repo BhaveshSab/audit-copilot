@@ -1,7 +1,9 @@
 """Black-box Redis validation. Run only against compose.redis-test.yml."""
 
 import asyncio
+import json
 import os
+from datetime import datetime, timezone
 from uuid import uuid4
 
 import httpx
@@ -14,6 +16,7 @@ from audit_copilot.config import Settings
 from audit_copilot.limits import DailySpendExceeded, RedisLimits, SpendPricingRequired
 from audit_copilot.models import EvidenceReport
 from audit_copilot.providers import LLM
+from audit_copilot.retrieval import GeminiEmbedder
 
 REDIS_URL = os.environ.get("COPILOT_TEST_REDIS_URL", "")
 pytestmark = pytest.mark.skipif(not REDIS_URL, reason="run via scripts/run_redis_integration.sh")
@@ -107,6 +110,61 @@ async def test_spend_reservation_and_settlement_survive_app_instance_restart():
         assert next_reservation.micro_usd == 400_000
     finally:
         await redis_b.aclose()
+
+
+async def test_embedding_spend_reservations_use_real_redis_and_block_before_http(monkeypatch):
+    monkeypatch.setenv(
+        "COPILOT_PRICES_JSON",
+        json.dumps(
+            {
+                "gemini": {
+                    "input_per_million": 0.30,
+                    "output_per_million": 2.50,
+                    # Deliberately high test-only rate so a tight cap blocks the call.
+                    "embedding_input_per_million": 100,
+                }
+            }
+        ),
+    )
+    prefix = f"redis-integration:{uuid4().hex}"
+    redis_client = Redis.from_url(REDIS_URL, decode_responses=True)
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        return httpx.Response(200, json={"embeddings": [{"values": [3, 4, 0, 0]}]})
+
+    try:
+        tight = RedisLimits(redis_client, prefix=prefix, daily_spend_cap_usd=0.00001)
+        blocked = GeminiEmbedder(
+            "test-key",
+            "gemini-embedding-001",
+            4,
+            transport=httpx.MockTransport(handler),
+            retry_delay=0,
+            spend_limiter=tight,
+        )
+        with pytest.raises(DailySpendExceeded):
+            await blocked.embed(["alpha"])
+        assert calls == []
+
+        roomy = RedisLimits(redis_client, prefix=prefix, daily_spend_cap_usd=1.0)
+        embedder = GeminiEmbedder(
+            "test-key",
+            "gemini-embedding-001",
+            4,
+            transport=httpx.MockTransport(handler),
+            retry_delay=0,
+            spend_limiter=roomy,
+        )
+        await embedder.embed(["alpha"])
+        assert len(calls) == 1
+        key = f"{prefix}:spend:{datetime.now(timezone.utc).strftime('%Y%m%d')}"
+        charged = int(await redis_client.get(key) or 0)
+        assert charged > 0
+        assert embedder.usage[0]["cap_charged_usd"] == pytest.approx(charged / 1e6)
+    finally:
+        await redis_client.aclose()
 
 
 async def test_real_redis_limits_fail_closed_without_verified_prices(monkeypatch):

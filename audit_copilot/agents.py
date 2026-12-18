@@ -407,7 +407,13 @@ async def investigate_single(args, gateway, retrieval, llm, seconds=90, relevanc
             summary="Retrieved clauses supplied directly to the single-agent baseline.",
         )
         finding = await llm.generate(
-            "Single-agent baseline: inspect only these allow-listed records and active clauses. Return claim-level citations or refuse.",
+            "Single-agent baseline: inspect only these allow-listed records and active clauses. Return claim-level citations or refuse. "
+            "Grounded finding rules: if refused=false, category must not be insufficient_evidence, result must be non-null "
+            "(VERIFIED, MISSING or DAMAGED), and evidence_ids, policy_refs and claims must be non-empty; clean requires VERIFIED, "
+            "missing requires MISSING, damaged requires DAMAGED. For transferred, maintenance, disposed, duplicate_tag or uncertain "
+            "cases, preserve the recorded observation as result only when it is one of those marks, cite evidence and policy, and "
+            "recommend human verification. If evidence cannot support a mark or is contradictory, set refused=true, "
+            "category=insufficient_evidence, result=null with a structured refusal_reason.",
             {
                 "records": [e.model_dump() for e in evidence],
                 "clauses": [c.model_dump() for c in clauses],

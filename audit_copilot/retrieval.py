@@ -9,6 +9,7 @@ import logging
 import math
 import os
 import re
+import time
 from datetime import date
 from pathlib import Path
 
@@ -16,6 +17,7 @@ import httpx
 
 from .config import DEFAULT_EMBEDDING_MODELS
 from .models import Clause
+from .providers import embedding_cost_for, estimated_embedding_cost
 
 CORPUS = Path(__file__).resolve().parents[1] / "corpus" / "policies.json"
 
@@ -213,23 +215,40 @@ class EmbeddingProviderError(RuntimeError):
 class OpenAIEmbedder:
     provider = "openai"
 
-    def __init__(self, key, model="text-embedding-3-small", dim=1536, transport=None):
+    def __init__(
+        self,
+        key,
+        model="text-embedding-3-small",
+        dim=1536,
+        transport=None,
+        spend_limiter=None,
+    ):
         if not key:
             raise ValueError("OPENAI_API_KEY required for live semantic embeddings")
         self.key, self.model, self.dim = key, model, dim
         self.transport = transport
+        self.spend_limiter = spend_limiter
+        self.usage = []
 
     async def embed(self, texts, *, task_type=None):
         if not texts:
             return []
-        async with httpx.AsyncClient(timeout=30, transport=self.transport) as c:
-            r = await c.post(
-                "https://api.openai.com/v1/embeddings",
-                headers={"Authorization": f"Bearer {self.key}"},
-                json={"model": self.model, "dimensions": self.dim, "input": texts},
-            )
-            r.raise_for_status()
-            rows = sorted(r.json()["data"], key=lambda x: x["index"])
+        reservation = None
+        if self.spend_limiter is not None:
+            estimate = estimated_embedding_cost(self.provider, texts)
+            reservation = await self.spend_limiter.reserve_daily_spend(estimate)
+        reserved_usd = reservation.micro_usd / 1_000_000 if reservation else None
+        start = time.monotonic()
+        try:
+            async with httpx.AsyncClient(timeout=30, transport=self.transport) as c:
+                r = await c.post(
+                    "https://api.openai.com/v1/embeddings",
+                    headers={"Authorization": f"Bearer {self.key}"},
+                    json={"model": self.model, "dimensions": self.dim, "input": texts},
+                )
+                r.raise_for_status()
+                data = r.json()
+            rows = sorted(data["data"], key=lambda x: x["index"])
             if len(rows) != len(texts):
                 raise ValueError("Embedding count mismatch")
             vectors = [x["embedding"] for x in rows]
@@ -238,7 +257,57 @@ class OpenAIEmbedder:
                 for v in vectors
             ):
                 raise ValueError("Invalid embedding")
-            return vectors
+        except httpx.HTTPStatusError as e:
+            if reservation is not None:
+                await self.spend_limiter.settle_daily_spend(reservation, None)
+            self.usage.append(
+                {
+                    "provider": self.provider,
+                    "model": self.model,
+                    "outcome": "http_error",
+                    "status": e.response.status_code,
+                    "seconds": time.monotonic() - start,
+                    "tokens": None,
+                    "cost_usd": None,
+                    "reserved_cost_usd": reserved_usd,
+                    "cap_charged_usd": reserved_usd,
+                }
+            )
+            raise
+        except Exception:
+            if reservation is not None:
+                await self.spend_limiter.settle_daily_spend(reservation, None)
+            self.usage.append(
+                {
+                    "provider": self.provider,
+                    "model": self.model,
+                    "outcome": "error",
+                    "seconds": time.monotonic() - start,
+                    "tokens": None,
+                    "cost_usd": None,
+                    "reserved_cost_usd": reserved_usd,
+                    "cap_charged_usd": reserved_usd,
+                }
+            )
+            raise
+        usage = data.get("usage") if isinstance(data, dict) else None
+        usage = usage if isinstance(usage, dict) else {}
+        actual = embedding_cost_for(self.provider, usage)
+        if reservation is not None:
+            await self.spend_limiter.settle_daily_spend(reservation, actual)
+        self.usage.append(
+            {
+                "provider": self.provider,
+                "model": self.model,
+                "outcome": "response_received",
+                "seconds": time.monotonic() - start,
+                "tokens": usage or None,
+                "cost_usd": actual,
+                "reserved_cost_usd": reserved_usd,
+                "cap_charged_usd": actual if actual is not None else reserved_usd,
+            }
+        )
+        return vectors
 
 
 class GeminiEmbedder:
@@ -252,6 +321,7 @@ class GeminiEmbedder:
         dim=1536,
         transport=None,
         retry_delay=0.2,
+        spend_limiter=None,
     ):
         if not key:
             raise ValueError("GEMINI_API_KEY required for live Gemini embeddings")
@@ -262,6 +332,8 @@ class GeminiEmbedder:
         self.dim = dim
         self.transport = transport
         self.retry_delay = retry_delay
+        self.spend_limiter = spend_limiter
+        self.usage = []
 
     def _config(self, task_type):
         config = {"outputDimensionality": self.dim}
@@ -275,44 +347,15 @@ class GeminiEmbedder:
                 config["taskType"] = mapped
         return config
 
-    async def _post_batch(self, client, payload):
-        url = (
-            f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{self.model}:batchEmbedContents"
-        )
-        for attempt in range(2):
-            try:
-                response = await client.post(
-                    url,
-                    headers={"x-goog-api-key": self.key},
-                    json=payload,
-                )
-            except (httpx.TimeoutException, httpx.ConnectError):
-                if attempt == 0:
-                    await asyncio.sleep(self.retry_delay)
-                    continue
-                raise EmbeddingProviderError(
-                    "Gemini embedding request timed out or could not connect"
-                ) from None
-            if response.status_code in {429, 500, 502, 503, 504}:
-                if attempt == 0:
-                    await asyncio.sleep(self.retry_delay)
-                    continue
-                raise EmbeddingProviderError(
-                    f"Gemini embedding request failed with HTTP {response.status_code}"
-                ) from None
-            if response.status_code >= 400:
-                raise EmbeddingProviderError(
-                    f"Gemini embedding request failed with HTTP {response.status_code}"
-                ) from None
-            return response
-        raise EmbeddingProviderError("Gemini embedding request failed")
-
     async def embed(self, texts, *, task_type=None):
         if not texts:
             return []
         config = self._config(task_type)
         vectors = []
+        url = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{self.model}:batchEmbedContents"
+        )
         async with httpx.AsyncClient(timeout=60, transport=self.transport) as c:
             for start in range(0, len(texts), self._BATCH_SIZE):
                 batch = texts[start : start + self._BATCH_SIZE]
@@ -321,41 +364,199 @@ class GeminiEmbedder:
                         {
                             "model": f"models/{self.model}",
                             "content": {"parts": [{"text": text}]},
-                            "embedContentConfig": config,
+                            **config,
                         }
                         for text in batch
                     ]
                 }
-                response = await self._post_batch(c, payload)
-                try:
-                    data = response.json()
-                except ValueError:
-                    raise ValueError("Invalid embedding response") from None
-                rows = data.get("embeddings") if isinstance(data, dict) else None
-                if not isinstance(rows, list) or len(rows) != len(batch):
-                    raise ValueError("Embedding count mismatch")
-                for row in rows:
-                    vector = row.get("values") if isinstance(row, dict) else None
-                    if (
-                        not isinstance(vector, list)
-                        or len(vector) != self.dim
-                        or not all(
-                            isinstance(x, (int, float))
-                            and not isinstance(x, bool)
-                            and math.isfinite(x)
-                            for x in vector
+                for attempt in range(2):
+                    reservation = None
+                    if self.spend_limiter is not None:
+                        estimate = estimated_embedding_cost(self.provider, batch)
+                        reservation = await self.spend_limiter.reserve_daily_spend(
+                            estimate
                         )
-                    ):
-                        raise ValueError("Invalid embedding")
-                    # gemini-embedding-001 needs manual normalization below 3072 dims.
-                    norm = math.sqrt(sum(x * x for x in vector))
-                    if not math.isfinite(norm) or norm == 0:
-                        raise ValueError("Invalid embedding")
-                    vectors.append([x / norm for x in vector])
+                    reserved_usd = (
+                        reservation.micro_usd / 1_000_000 if reservation else None
+                    )
+                    request_start = time.monotonic()
+                    try:
+                        response = await c.post(
+                            url,
+                            headers={"x-goog-api-key": self.key},
+                            json=payload,
+                        )
+                    except (httpx.TimeoutException, httpx.ConnectError):
+                        if reservation is not None:
+                            await self.spend_limiter.settle_daily_spend(
+                                reservation, None
+                            )
+                        self.usage.append(
+                            {
+                                "provider": self.provider,
+                                "model": self.model,
+                                "outcome": "transport_error",
+                                "seconds": time.monotonic() - request_start,
+                                "tokens": None,
+                                "cost_usd": None,
+                                "reserved_cost_usd": reserved_usd,
+                                "cap_charged_usd": reserved_usd,
+                            }
+                        )
+                        if attempt == 0:
+                            await asyncio.sleep(self.retry_delay)
+                            continue
+                        raise EmbeddingProviderError(
+                            "Gemini embedding request timed out or could not connect"
+                        ) from None
+                    status = response.status_code
+                    if status == 429:
+                        if reservation is not None:
+                            await self.spend_limiter.settle_daily_spend(
+                                reservation, None
+                            )
+                        self.usage.append(
+                            {
+                                "provider": self.provider,
+                                "model": self.model,
+                                "outcome": "http_error",
+                                "status": status,
+                                "seconds": time.monotonic() - request_start,
+                                "tokens": None,
+                                "cost_usd": None,
+                                "reserved_cost_usd": reserved_usd,
+                                "cap_charged_usd": reserved_usd,
+                            }
+                        )
+                        raise EmbeddingProviderError(
+                            "Gemini embedding request failed with HTTP 429"
+                        ) from None
+                    if status in {500, 502, 503, 504}:
+                        if reservation is not None:
+                            await self.spend_limiter.settle_daily_spend(
+                                reservation, None
+                            )
+                        self.usage.append(
+                            {
+                                "provider": self.provider,
+                                "model": self.model,
+                                "outcome": "http_error",
+                                "status": status,
+                                "seconds": time.monotonic() - request_start,
+                                "tokens": None,
+                                "cost_usd": None,
+                                "reserved_cost_usd": reserved_usd,
+                                "cap_charged_usd": reserved_usd,
+                            }
+                        )
+                        if attempt == 0:
+                            await asyncio.sleep(self.retry_delay)
+                            continue
+                        raise EmbeddingProviderError(
+                            f"Gemini embedding request failed with HTTP {status}"
+                        ) from None
+                    if status >= 400:
+                        if reservation is not None:
+                            await self.spend_limiter.settle_daily_spend(
+                                reservation, None
+                            )
+                        self.usage.append(
+                            {
+                                "provider": self.provider,
+                                "model": self.model,
+                                "outcome": "http_error",
+                                "status": status,
+                                "seconds": time.monotonic() - request_start,
+                                "tokens": None,
+                                "cost_usd": None,
+                                "reserved_cost_usd": reserved_usd,
+                                "cap_charged_usd": reserved_usd,
+                            }
+                        )
+                        raise EmbeddingProviderError(
+                            f"Gemini embedding request failed with HTTP {status}"
+                        ) from None
+                    try:
+                        try:
+                            data = response.json()
+                        except ValueError:
+                            raise ValueError("Invalid embedding response") from None
+                        rows = (
+                            data.get("embeddings")
+                            if isinstance(data, dict)
+                            else None
+                        )
+                        if not isinstance(rows, list) or len(rows) != len(batch):
+                            raise ValueError("Embedding count mismatch")
+                        batch_vectors = []
+                        for row in rows:
+                            vector = (
+                                row.get("values")
+                                if isinstance(row, dict)
+                                else None
+                            )
+                            if (
+                                not isinstance(vector, list)
+                                or len(vector) != self.dim
+                                or not all(
+                                    isinstance(x, (int, float))
+                                    and not isinstance(x, bool)
+                                    and math.isfinite(x)
+                                    for x in vector
+                                )
+                            ):
+                                raise ValueError("Invalid embedding")
+                            # gemini-embedding-001 needs manual normalization below 3072 dims.
+                            norm = math.sqrt(sum(x * x for x in vector))
+                            if not math.isfinite(norm) or norm == 0:
+                                raise ValueError("Invalid embedding")
+                            batch_vectors.append([x / norm for x in vector])
+                    except ValueError:
+                        if reservation is not None:
+                            await self.spend_limiter.settle_daily_spend(
+                                reservation, None
+                            )
+                        self.usage.append(
+                            {
+                                "provider": self.provider,
+                                "model": self.model,
+                                "outcome": "invalid_response",
+                                "seconds": time.monotonic() - request_start,
+                                "tokens": None,
+                                "cost_usd": None,
+                                "reserved_cost_usd": reserved_usd,
+                                "cap_charged_usd": reserved_usd,
+                            }
+                        )
+                        raise
+                    usage = data.get("usageMetadata") or data.get("usage") or {}
+                    usage = usage if isinstance(usage, dict) else {}
+                    actual = embedding_cost_for(self.provider, usage)
+                    if reservation is not None:
+                        await self.spend_limiter.settle_daily_spend(
+                            reservation, actual
+                        )
+                    self.usage.append(
+                        {
+                            "provider": self.provider,
+                            "model": self.model,
+                            "outcome": "response_received",
+                            "seconds": time.monotonic() - request_start,
+                            "tokens": usage or None,
+                            "cost_usd": actual,
+                            "reserved_cost_usd": reserved_usd,
+                            "cap_charged_usd": actual
+                            if actual is not None
+                            else reserved_usd,
+                            "inputs": len(batch),
+                        }
+                    )
+                    vectors.extend(batch_vectors)
+                    break
         return vectors
 
 
-def make_embedder(settings, transport=None):
+def make_embedder(settings, transport=None, spend_limiter=None):
     provider = settings.embedding_provider or settings.provider
     model = settings.embedding_model or DEFAULT_EMBEDDING_MODELS.get(provider, "")
     if provider == "openai":
@@ -364,6 +565,7 @@ def make_embedder(settings, transport=None):
             model or DEFAULT_EMBEDDING_MODELS["openai"],
             settings.embedding_dim,
             transport=transport,
+            spend_limiter=spend_limiter,
         )
     if provider == "gemini":
         return GeminiEmbedder(
@@ -371,6 +573,7 @@ def make_embedder(settings, transport=None):
             model or DEFAULT_EMBEDDING_MODELS["gemini"],
             settings.embedding_dim,
             transport=transport,
+            spend_limiter=spend_limiter,
         )
     raise ValueError(f"Unsupported embedding provider {provider}")
 

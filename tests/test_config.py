@@ -42,8 +42,10 @@ def test_embedding_provider_defaults_follow_llm_provider(monkeypatch):
         "COPILOT_EMBEDDING_DIM",
     ):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
     monkeypatch.setenv("LLM_PROVIDER", "gemini")
     settings = Settings.env()
+    assert settings.gemini_model == "gemini-3.5-flash-lite"
     assert settings.embedding_provider == "gemini"
     assert settings.embedding_model == "gemini-embedding-001"
     assert settings.embedding_dim == 1536

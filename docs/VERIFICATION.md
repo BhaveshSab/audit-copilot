@@ -319,3 +319,67 @@ No live embedding ingest, generation, retrieval evaluation, or live model call r
 
 - Label provenance remains **synthetic, single labeller** for all 30 citation-support pairs. No independent second labeller is available; no self-labelling or LLM substitute was used. This work remains blocked.
 - Optional candidates were reviewed and deliberately not implemented without separate approval or evidence: strict provider structured outputs (current JSON mode plus Pydantic validation retained), prompt/context caching (no sensitive evidence caching; free-tier data terms reviewed), pgvector iterative scans (no disposable filtered-plan benchmark yet; no migration), BM25/other extensions (not added; PostgreSQL `ts_rank_cd` retained), learned claim entailment (verbatim quote checks retained; no verifier added), threshold changes (0.45 unchanged; no paraphrase/adversarial calibration evidence), MCP Streamable HTTP (stdio retained; no profiling limitation), multi-replica state/caching (single-instance SQLite unchanged), SSE/progress (synchronous API unchanged), retention/export implementation (receipt operations note only; no purge), OpenTelemetry spans (not added; internal traces only), CI benchmark table (no benchmark published; fixture artifact only), and one-command demo stack (existing local demo Compose reviewed; no new paid or shared stack added).
+
+## Bounded synthetic smoke, schema hardening, embedding cap, and demo visuals (2026-12-18)
+
+**Claim scope:** Everything in this section is synthetic engineering verification, not real-auditor validation, production readiness, or full live-model quality evidence. Only synthetic policy clauses and synthetic records were sent to Gemini. No real evidence, user records, cloned AssetFlow app tables, or real company policies were sent to Gemini. The exposed OpenAI key was revoked by the operator on 2026-12-18 and was never used; no OpenAI fallback was configured.
+
+### Verified data and provider facts
+
+- Read-only SQL/readiness verification against the configured Neon database (`neondb`, operator-confirmed non-production branch `copilot-test`) showed pgvector `0.8.7`, `public.copilot_clause` with `embedding vector(1536)` and `search tsvector`, and **0 rows** before ingest. After approval, only `public.copilot_clause` was written: **65 clauses (60 active)** were ingested. Other AssetFlow tables in that branch were not read, modified, or sent to Gemini. The private `hostaddr` DNS override remains only in the ignored `.env`.
+- Official Gemini documentation checked on 2026-12-18 confirms `gemini-2.5-flash` is deprecated and now auto-routes to `gemini-3.5-flash-lite`; the default chat model was updated to `gemini-3.5-flash-lite`. The model metadata check returned input limit `1,048,576` and output limit `65,536` tokens. Gemini 3.5 Flash-Lite supports `thinkingLevel: minimal` (its default) and `maxOutputTokens` includes thought tokens; the configured cap is `8192`. Published standard paid rates used for conservative cap accounting are USD 0.30 input / USD 2.50 output per million tokens; free-tier billing is USD 0 with free-tier content potentially used to improve Google products (operator-approved for synthetic data only). `gemini-embedding-001` supports flexible 128-3072 dimensions, requires manual L2 normalization below 3072, has a 2,048-token input limit, and published rates of USD 0.15 input per million (free tier USD 0). Public docs do not guarantee fixed free-tier RPM/TPM/RPD limits; HTTP 429 stops immediately.
+- Live synthetic probes showed `batchEmbedContents` honored top-level `taskType` and `outputDimensionality` and ignored `embedContentConfig` for output dimensionality (returning 3072 dims). The adapter was changed to the verified top-level form, returning 1536 dims normalized client-side.
+- Strict structured output with `responseMimeType: application/json` and `responseJsonSchema` initially returned HTTP 400 because nested array/length/numeric constraints exceeded Gemini's schema-state limit. The wire schema now keeps only structural constraints (all properties required, `additionalProperties: false`, types, enums, refs, and nullability), while Pydantic still validates all length, count, and range limits after parsing. The simplified schema was accepted live with HTTP 200 and `finishReason: STOP`.
+
+### Implementation changes in this pass
+
+- `audit_copilot/providers.py`: new default `gemini-3.5-flash-lite`, strict wire schema normalization, Gemini `responseJsonSchema` + `thinkingLevel: minimal` with `maxOutputTokens: 8192`, bounded 3-attempt retry for transient 5xx/transport errors, immediate stop for 429 with no failover, redacted safe provider error detail, and embedding/chat price accounting helpers.
+- `audit_copilot/retrieval.py`: Gemini top-level embedding request fields, manual normalization, embedding spend reservation before HTTP, conservative character-based estimate, full-reservation settlement when usage is absent or response/HTTP is invalid, 429 immediate stop, and safe errors.
+- `audit_copilot/limits.py`/`app.py`/`ingest.py`: Redis daily cap now covers embeddings as well as chat; ingest requires Redis, creates the limiter, loads `.env` by default, uses a selector event loop on Windows for psycopg, and reports conservative embedding cap cost.
+- `audit_copilot/agents.py`: explicit single-agent grounded-finding rules (non-refused findings require non-null result, evidence, policy and claims; refusals require `refused: true`, `insufficient_evidence`, null result and a reason).
+- `scripts/check_live_readiness.py`: validates chat + embedding prices, pgvector version and `vector(1536)`, row/active count, and both model listings. `scripts/run_live_smoke.py`: explicit opt-in bounded synthetic smoke with cap/provider/mode/price/DB checks, shared Redis limiter, one retrieval, one investigation, three pre-model refusal checks, ignored JSON artifact and safe summary.
+- Tests: provider and spend tests updated/added (strict schema, 429 stop, 503 retry, simplified schema, embedding reservation/settlement/fail-closed, real-Redis embedding reservation test); config default test updated.
+
+### Live smoke execution
+
+Commands executed with the private `.env` loaded (values not printed):
+
+```bash
+.venv/Scripts/python.exe -m audit_copilot.ingest --allow-paid-embeddings
+.venv/Scripts/python.exe scripts/check_live_readiness.py
+.venv/Scripts/python.exe scripts/run_live_smoke.py --allow-live-calls
+```
+
+- **Ingest:** successful run reported `Ingested 65 clauses. Authored demo policies are not real organizational rules. Embedding API calls: 1; conservative cap-charged estimate: $0.002910.` Two earlier ingest attempts also reached the embedding endpoint (one returned 3072 dims before the request-field fix and failed validation; one failed on the Windows Proactor event loop before DB write and was fixed with the selector policy); their conservative Redis reservations are included in total spend below. Two tiny direct embedding diagnostics were also accounted conservatively (`$0.000022`) in Redis. No secret or prompt was printed.
+- **Readiness (`exit 0`):** env/settings/prices/mode OK; database `pgvector 0.8.7 ok, embedding vector(1536), 65 clauses (60 active)`; Redis ping OK; Gemini chat model `gemini-3.5-flash-lite` listed (`generateContent`); embedding provider `gemini` model `gemini-embedding-001` listed (`asyncBatchEmbedContent, embedContent`). It explicitly notes credits/quota/live output are not checked.
+- **Bounded live smoke (`exit 0`, `artifacts/live-smoke.json`):** status `success` in **16.641 s**; provider `gemini`, chat model `gemini-3.5-flash-lite`, embedding model `gemini-embedding-001`, single-agent mode, relevance threshold 0.45. Retrieval returned 5 applicable clauses. Investigation states `CREATED → COLLECTING → ADJUDICATING → AWAITING_REVIEW`, category `transferred`, proposed result `MISSING`, confidence `0.95` (self-reported), 5 evidence items (`E1`–`E5`), 5 clause IDs (`AF-01.3`, `AF-01.2`, `AF-01.1`, `AF-01.5`, `AF-01.4`), 1 policy ref (`AF-01.2`, exact quote from corpus), and 3 claims all with `citation_verified` status and exact evidence/policy quotes. Claim-support status was computed by the existing verbatim provenance check; it does not prove semantic entailment.
+- **Refusal checks:** `low_relevance` (`zyxwvutsrqponmlkjihg`), `missing_policy_context`, and `empty_evidence` all returned `REFUSED` with the expected structured reason and **0 model calls** each; the two missing-context/empty-evidence checks ran in ~0.156 s without provider calls.
+- **Provider attempts/usage:** the successful smoke made 3 embedding calls (seconds `0.859`, `0.750`, `0.828`; API returned no embedding token counts, so each was charged at its conservative reservation) and generation attempts included two HTTP 503 high-demand responses (`2.547 s`, `1.532 s`) followed by one HTTP 200 response (`2.797 s`; tokens: prompt `2316`, candidates `664`, total `2980`; paid-rate estimate `$0.0023548`; reserved `$0.023062`; `maxOutputTokens: 8192`). HTTP 429 was never received. Earlier schema/retry probes also produced synthetic live calls; all live attempts were synthetic-only and accounted through the Redis limiter (except the two tiny initial direct embedding diagnostics accounted separately above).
+- **Redis daily spend cap:** before smoke `$0.267662`, after smoke `$0.316194`, smoke delta `$0.048532`; total UTC-day conservative cap spend **USD 0.316194** against the **USD 1.00** cap. Charge includes failed-request full reservations and successful paid-rate estimates; operator-confirmed free tier means actual Google billing is expected to be USD 0, but **no invoice or credit check was performed** and no automatic paid credit check exists. The artifact records provider/model, usage, latency, citations, refusal checks, traces and spend without printing secrets or full prompts.
+
+### Final local checks executed
+
+| Check | Command | Result |
+|---|---|---|
+| Python suite | `.venv/Scripts/python.exe -m pytest tests -q -rs` | **81 passed, 4 skipped** (real-Redis tests skip unless `COPILOT_TEST_REDIS_URL` is set) |
+| Lint | `.venv/Scripts/python.exe -m ruff check audit_copilot tests tools scripts` | **passed** |
+| UI production build | `node node_modules/vite/bin/vite.js build` in `ui/` | **passed** (Vite 6.4.6) |
+| Fixture evaluation | `.venv/Scripts/python.exe -m audit_copilot.evaluate --mode fixture` | **exit 0**; 50 cases, 40 queries, 10 refusal questions, refusal rate 1.0; report retains `ENGINEERING FIXTURE HARNESS ONLY; NOT MODEL QUALITY` |
+| Real Redis integration | private `.env` Redis URL passed as `COPILOT_TEST_REDIS_URL` to `.venv/Scripts/python.exe -m pytest tests/integration/test_real_redis_limits.py -q` | **4 passed in 8.27 s** against configured TLS Redis |
+| Disposable integration probe | `ASSETFLOW_ROOT=../assetflow COPILOT_PYTHON=.venv/Scripts/python.exe <bundled node> integration/real-stack.mjs` | **PASS**: investigation, grounded citations, refusal, human application and retry against real API/database; fixture LLM only |
+| Readiness check | `.venv/Scripts/python.exe scripts/check_live_readiness.py` | **exit 0**, `READY` (all checks above) |
+| Bounded live smoke | `.venv/Scripts/python.exe scripts/run_live_smoke.py --allow-live-calls` | **exit 0**, `success`; details above |
+| Diff whitespace | `git diff --check` | **passed** |
+
+### Demo visuals
+
+Genuine browser captures were taken from the standalone review UI running in `COPILOT_MODE=demo` with its in-memory `FixtureLLM` and synthetic records; no provider call or secret was involved. The masked token field displays dots. Files are committed under `docs/assets/`: `demo-01-start.png`, `demo-02-investigation.png`, `demo-03-review.png`, `demo-04-approved.png` (each 1800×1250 PNG) and `demo.gif` (1296×900, 4 frames, 2.0 s per frame, looping; built from those four captures). The positive demo path used the synthetic question `approved transfer custody evidence effective dates physical presence`; the prefilled UI question can instead show the `low_relevance` refusal.
+
+### Remaining blockers and boundaries
+
+- **Label review remains blocked:** no independent second human labeller is available; provenance stays `synthetic, single labeller`; no self-labelling or LLM substitute was used.
+- **Full live evaluation not approved/run:** only the bounded synthetic smoke above ran; no live-model-quality or semantic-entailment claim is made.
+- **Held optional work:** pgvector iterative-scan benchmark (no disposable local DB benchmark approved/run) and claim-support verifier (no learned entailment added; verbatim citation checks retained).
+- **AssetFlow local-only:** `feature/audit-copilot-integration` remains at `e852a1f`; not pushed, merged, migrated, or deployed; unrelated `infra/capacity-run/`, `infra/scripts/`, and `infra/tests/` files preserved. No staging/production migration or deployment occurred.
+- **Exposed OpenAI key:** revoked by operator on 2026-12-18; never used in this work, including no fallback or check. No reranker was added; MCP/model tools remain read-only; existing approval role checks and single-agent default remain unchanged.
+- **Free-tier terms/billing:** operator confirmed the Gemini key free tier; free-tier data may improve Google products and was used only with synthetic text/data. Google billing/quota dashboards were not queried; the Redis cap is conservative and not an invoice guarantee. Transient 503 high-demand responses were observed; 429 stops immediately.

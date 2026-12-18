@@ -19,7 +19,7 @@ class Settings:
     provider: str = "openai"
     fallback: str = ""
     openai_model: str = "gpt-4.1-mini"
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
     embedding_provider: str = ""
     embedding_model: str = ""
     embedding_dim: int = 1536
@@ -49,7 +49,7 @@ class Settings:
             provider=provider,
             fallback=os.getenv("LLM_FALLBACK", ""),
             openai_model=os.getenv("OPENAI_MODEL", "gpt-4.1-mini"),
-            gemini_model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
+            gemini_model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
             embedding_provider=embedding_provider,
             embedding_model=embedding_model,
             embedding_dim=int(os.getenv("COPILOT_EMBEDDING_DIM", "1536")),
