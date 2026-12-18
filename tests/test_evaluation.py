@@ -43,7 +43,7 @@ async def test_full_fixture_eval_is_labelled_and_retains_errors():
     assert retrieval["all_relevant_items_retrieved_count"] == 0
     assert retrieval["avoidable_wrong_topic_top5_total"] == 5
     assert retrieval["avoidable_wrong_topic_top5_queries"] == 5
-    assert retrieval["mean_recall_at_5"] == 0.8125
+    assert retrieval["mean_recall_at_5"] == pytest.approx(0.8125)
     assert len(retrieval["misses"]) == 40
     assert all(q["relevant_count"] == 6 for q in retrieval["per_query"])
     assert all(
