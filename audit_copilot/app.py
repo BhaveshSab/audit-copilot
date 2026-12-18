@@ -1,5 +1,4 @@
 import asyncio
-import os
 import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -17,7 +16,7 @@ from .mcp_client import gateway
 from .models import Investigate, Review, ToolArgs
 from .limits import DailySpendExceeded, LimitExceeded, LocalDemoLimits, RedisLimits, SpendPricingRequired
 from .providers import LLM
-from .retrieval import DemoRetrieval, OpenAIEmbedder, PgRetrieval
+from .retrieval import DemoRetrieval, PgRetrieval, make_embedder
 from .store import StateConflict, Store
 
 
@@ -44,12 +43,7 @@ def create_app(
     retrieval = retrieval or (
         DemoRetrieval()
         if s.mode == "demo"
-        else PgRetrieval(
-            s.database_url,
-            OpenAIEmbedder(
-                os.getenv("OPENAI_API_KEY", ""), s.embedding_model, s.embedding_dim
-            ),
-        )
+        else PgRetrieval(s.database_url, make_embedder(s))
     )
     app = FastAPI(title="AssetFlow Audit Copilot", version="0.1.0", docs_url="/docs")
     app.state.store = store

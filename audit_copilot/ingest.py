@@ -1,14 +1,13 @@
-"""Explicit paid embedding ingestion into the dedicated copilot DB."""
+"""Explicit paid or free-tier embedding ingestion into the dedicated copilot DB."""
 
 import argparse
 import asyncio
 import json
-import os
 from pathlib import Path
 
 from .config import Settings
 from .models import Clause
-from .retrieval import CORPUS, OpenAIEmbedder, PgRetrieval
+from .retrieval import CORPUS, PgRetrieval, make_embedder
 
 
 def main():
@@ -26,12 +25,7 @@ def main():
     clauses = [Clause(**x) for x in json.loads(args.corpus.read_text())]
     if len({c.id for c in clauses}) != len(clauses):
         p.error("Duplicate clause IDs")
-    r = PgRetrieval(
-        s.database_url,
-        OpenAIEmbedder(
-            os.getenv("OPENAI_API_KEY", ""), s.embedding_model, s.embedding_dim
-        ),
-    )
+    r = PgRetrieval(s.database_url, make_embedder(s))
     asyncio.run(r.ingest(clauses))
     print(
         f"Ingested {len(clauses)} clauses. Authored demo policies are not real organizational rules."

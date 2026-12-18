@@ -2,16 +2,19 @@
 Postgres ts_rank_cd is NOT BM25. The local hash embedder is NOT semantic AI.
 """
 
+import asyncio
 import hashlib
 import json
 import logging
 import math
+import os
 import re
 from datetime import date
 from pathlib import Path
 
 import httpx
 
+from .config import DEFAULT_EMBEDDING_MODELS
 from .models import Clause
 
 CORPUS = Path(__file__).resolve().parents[1] / "corpus" / "policies.json"
@@ -203,14 +206,23 @@ class DemoRetrieval:
         )
 
 
+class EmbeddingProviderError(RuntimeError):
+    """Safe provider failure without response bodies, URLs or keys."""
+
+
 class OpenAIEmbedder:
-    def __init__(self, key, model="text-embedding-3-small", dim=1536):
+    provider = "openai"
+
+    def __init__(self, key, model="text-embedding-3-small", dim=1536, transport=None):
         if not key:
             raise ValueError("OPENAI_API_KEY required for live semantic embeddings")
         self.key, self.model, self.dim = key, model, dim
+        self.transport = transport
 
-    async def embed(self, texts):
-        async with httpx.AsyncClient(timeout=30) as c:
+    async def embed(self, texts, *, task_type=None):
+        if not texts:
+            return []
+        async with httpx.AsyncClient(timeout=30, transport=self.transport) as c:
             r = await c.post(
                 "https://api.openai.com/v1/embeddings",
                 headers={"Authorization": f"Bearer {self.key}"},
@@ -229,6 +241,140 @@ class OpenAIEmbedder:
             return vectors
 
 
+class GeminiEmbedder:
+    provider = "gemini"
+    _BATCH_SIZE = 100
+
+    def __init__(
+        self,
+        key,
+        model="gemini-embedding-001",
+        dim=1536,
+        transport=None,
+        retry_delay=0.2,
+    ):
+        if not key:
+            raise ValueError("GEMINI_API_KEY required for live Gemini embeddings")
+        if not isinstance(dim, int) or dim <= 0:
+            raise ValueError("Invalid embedding dimension")
+        self.key = key
+        self.model = model.removeprefix("models/")
+        self.dim = dim
+        self.transport = transport
+        self.retry_delay = retry_delay
+
+    def _config(self, task_type):
+        config = {"outputDimensionality": self.dim}
+        if task_type:
+            mapped = {
+                "document": "RETRIEVAL_DOCUMENT",
+                "query": "RETRIEVAL_QUERY",
+            }.get(task_type, task_type)
+            # gemini-embedding-2 rejects taskType; it uses prompt prefixes.
+            if "gemini-embedding-2" not in self.model:
+                config["taskType"] = mapped
+        return config
+
+    async def _post_batch(self, client, payload):
+        url = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{self.model}:batchEmbedContents"
+        )
+        for attempt in range(2):
+            try:
+                response = await client.post(
+                    url,
+                    headers={"x-goog-api-key": self.key},
+                    json=payload,
+                )
+            except (httpx.TimeoutException, httpx.ConnectError):
+                if attempt == 0:
+                    await asyncio.sleep(self.retry_delay)
+                    continue
+                raise EmbeddingProviderError(
+                    "Gemini embedding request timed out or could not connect"
+                ) from None
+            if response.status_code in {429, 500, 502, 503, 504}:
+                if attempt == 0:
+                    await asyncio.sleep(self.retry_delay)
+                    continue
+                raise EmbeddingProviderError(
+                    f"Gemini embedding request failed with HTTP {response.status_code}"
+                ) from None
+            if response.status_code >= 400:
+                raise EmbeddingProviderError(
+                    f"Gemini embedding request failed with HTTP {response.status_code}"
+                ) from None
+            return response
+        raise EmbeddingProviderError("Gemini embedding request failed")
+
+    async def embed(self, texts, *, task_type=None):
+        if not texts:
+            return []
+        config = self._config(task_type)
+        vectors = []
+        async with httpx.AsyncClient(timeout=60, transport=self.transport) as c:
+            for start in range(0, len(texts), self._BATCH_SIZE):
+                batch = texts[start : start + self._BATCH_SIZE]
+                payload = {
+                    "requests": [
+                        {
+                            "model": f"models/{self.model}",
+                            "content": {"parts": [{"text": text}]},
+                            "embedContentConfig": config,
+                        }
+                        for text in batch
+                    ]
+                }
+                response = await self._post_batch(c, payload)
+                try:
+                    data = response.json()
+                except ValueError:
+                    raise ValueError("Invalid embedding response") from None
+                rows = data.get("embeddings") if isinstance(data, dict) else None
+                if not isinstance(rows, list) or len(rows) != len(batch):
+                    raise ValueError("Embedding count mismatch")
+                for row in rows:
+                    vector = row.get("values") if isinstance(row, dict) else None
+                    if (
+                        not isinstance(vector, list)
+                        or len(vector) != self.dim
+                        or not all(
+                            isinstance(x, (int, float))
+                            and not isinstance(x, bool)
+                            and math.isfinite(x)
+                            for x in vector
+                        )
+                    ):
+                        raise ValueError("Invalid embedding")
+                    # gemini-embedding-001 needs manual normalization below 3072 dims.
+                    norm = math.sqrt(sum(x * x for x in vector))
+                    if not math.isfinite(norm) or norm == 0:
+                        raise ValueError("Invalid embedding")
+                    vectors.append([x / norm for x in vector])
+        return vectors
+
+
+def make_embedder(settings, transport=None):
+    provider = settings.embedding_provider or settings.provider
+    model = settings.embedding_model or DEFAULT_EMBEDDING_MODELS.get(provider, "")
+    if provider == "openai":
+        return OpenAIEmbedder(
+            os.getenv("OPENAI_API_KEY", ""),
+            model or DEFAULT_EMBEDDING_MODELS["openai"],
+            settings.embedding_dim,
+            transport=transport,
+        )
+    if provider == "gemini":
+        return GeminiEmbedder(
+            os.getenv("GEMINI_API_KEY", ""),
+            model or DEFAULT_EMBEDDING_MODELS["gemini"],
+            settings.embedding_dim,
+            transport=transport,
+        )
+    raise ValueError(f"Unsupported embedding provider {provider}")
+
+
 class PgRetrieval:
     def __init__(self, dsn, embedder):
         self.dsn, self.embedder = dsn, embedder
@@ -236,7 +382,9 @@ class PgRetrieval:
     async def ingest(self, clauses):
         import psycopg
 
-        vectors = await self.embedder.embed([c.title + " " + c.text for c in clauses])
+        vectors = await self.embedder.embed(
+            [c.title + " " + c.text for c in clauses], task_type="document"
+        )
         async with await psycopg.AsyncConnection.connect(self.dsn) as db:
             for c, v in zip(clauses, vectors, strict=True):
                 await db.execute(
@@ -281,7 +429,7 @@ class PgRetrieval:
             return [], diagnostics
         context = policy_context
         audit_day = _audit_date(context["audit_date"]).isoformat()
-        v = (await self.embedder.embed([query]))[0]
+        v = (await self.embedder.embed([query], task_type="query"))[0]
         scope = """department IS NOT NULL AND jurisdiction IS NOT NULL
                     AND effective_from IS NOT NULL
                     AND (department='ALL' OR department=%s)

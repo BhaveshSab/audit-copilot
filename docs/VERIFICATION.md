@@ -77,7 +77,7 @@ You may describe the implemented architecture and executed test counts, carefull
 
 ## Repository transfer session (2026-11-15)
 
-The standalone contents of `audit-copilot-service/` were imported at the repository root without replacing existing root files. No credentials, real environment files, databases, virtual environments, `node_modules`, build output, or evaluation artifacts were imported or staged.
+The standalone contents of a nested `audit-copilot-service/` snapshot were imported at the repository root without replacing existing root files. That redundant nested snapshot was later removed during repository cleanup; see the 2026-12-18 cleanup section. No credentials, real environment files, databases, virtual environments, `node_modules`, build output, or evaluation artifacts were imported or staged.
 
 Checks run from the imported root:
 
@@ -237,3 +237,83 @@ No live embedding ingest, live generation or live evaluation ran; provider spend
 - `docs/DEMO.md`: corrected Redis test instructions and the live-provider blocker wording.
 
 Still not done: live embedding ingest, live model call, bounded live evaluation, funded provider spend check, remote GitHub Actions runs, and independent second-labeller review.
+
+## Gemini embedding adapter and readiness re-check (2026-12-18)
+
+Added `GeminiEmbedder` in `audit_copilot/retrieval.py`. It calls Gemini `batchEmbedContents` with `embedContentConfig.outputDimensionality` (1536), maps `document`/`query` roles to `RETRIEVAL_DOCUMENT`/`RETRIEVAL_QUERY` for `gemini-embedding-001`, omits `taskType` for `gemini-embedding-2`, and normalizes returned vectors below 3072 dimensions. `make_embedder()` selects OpenAI or Gemini from `COPILOT_EMBEDDING_PROVIDER` (defaults to `LLM_PROVIDER`), `COPILOT_EMBEDDING_MODEL`, and `COPILOT_EMBEDDING_DIM`. `app.py`, `ingest.py`, and `evaluate.py` now use this factory, and `PgRetrieval` sends `task_type="document"` for ingest and `task_type="query"` for search. The readiness check now also constructs the configured embedder and runs a free auth check for the embedding provider. No reranker or model-facing write tool was added.
+
+Private `.env` changes (ignored, not committed): set `COPILOT_EMBEDDING_PROVIDER=gemini` and `COPILOT_EMBEDDING_MODEL=gemini-embedding-001`; corrected `COPILOT_PRICES_JSON` to `gemini` rates of USD 0.30 input / 2.50 output per million (published Google AI Studio standard rates for Gemini 2.5 Flash; the free tier may cost zero); added a local DNS `hostaddr` override to the private Neon URL. The override remains only in the ignored `.env` and is not committed or logged. `.env.example` documents the optional embedding variables without secrets.
+
+Executed checks (no live generation or embedding request was made; provider spend was **USD $0**):
+
+- `pytest tests -q` -> **73 passed, 3 skipped** (the 3 real-Redis tests skip without `COPILOT_TEST_REDIS_URL`). New tests cover the Gemini batch request contract, task-type mapping, `gemini-embedding-2` `taskType` omission, vector normalization, invalid responses, and config/factory selection.
+- `ruff check audit_copilot tests tools scripts` -> **passed**.
+- Disposable integration probe (`integration/real-stack.mjs`, fixture embedder) -> **PASS**: real AssetFlow API + official MCP stdio + PGlite PostgreSQL/pgvector + review/idempotent retry.
+- `scripts/check_live_readiness.py` -> **exit 1**: env file, settings (`mode=live provider=gemini`), prices, mode, Redis ping, provider auth, embeddings (`provider=gemini model=gemini-embedding-001 dim=1536`), and embedding_provider auth all **OK**; **database FAIL: `copilot_clause` is empty**.
+
+The free Gemini auth check passed, but quota and model output were not checked. No live embedding ingest ran, so the policy table stays at 0 rows and live retrieval/evaluation remain blocked. The adapter is covered by mocked HTTP contract tests only; no live semantic embedding or retrieval-quality claim exists. Running `python -m audit_copilot.ingest --allow-paid-embeddings` with the configured free Gemini key remains the next explicit step after ingest authorization is confirmed.
+
+## Remaining-work verification, CI fix, and cleanup (2026-12-18)
+
+**Fixture-only caveat:** All fixture and synthetic results below are engineering checks. They are **not** live-model-quality evidence.
+
+### Repository state verified
+
+- Audit Copilot `main` was at `925a82e` locally and `git ls-remote origin refs/heads/main` returned `925a82e8b5c9593a8c45701966ddd1e8394d27d8`. Uncommitted work from the previous turn (Gemini adapter and related changes) was present and was reviewed and committed in this pass.
+- AssetFlow branch `feature/audit-copilot-integration` was clean at `e852a1f`; remote `main` remained `60565e0`. `assetflow-integration.patch` matched `git diff --binary 60565e0..e852a1f` byte-for-byte (1008 lines), reverse apply on `e852a1f` passed, and forward `git apply --check` on a temporary worktree at `60565e0` passed. Unrelated `infra/capacity-run`, `infra/scripts`, and `infra/tests` files remain present. No AssetFlow commit, push, or migration was made.
+- Private `.env` key presence was checked without reading values into logs: `GEMINI_API_KEY`, `COPILOT_REDIS_URL`, and `COPILOT_DATABASE_URL` are present; `LLM_PROVIDER=gemini`, `GEMINI_MODEL=gemini-2.5-flash`, `COPILOT_EMBEDDING_PROVIDER=gemini`, and `COPILOT_EMBEDDING_MODEL=gemini-embedding-001`. `COPILOT_EMBEDDING_DIM` is unset and defaults to 1536. The exposed OpenAI key was not used.
+
+### Gemini adapter verification and refinement
+
+- Official Gemini API documentation (checked 2026-12-18) confirms `models/{model}:batchEmbedContents`, per-request `model` format `models/{id}`, `embedContentConfig` with `taskType` and `outputDimensionality`, `RETRIEVAL_DOCUMENT`/`RETRIEVAL_QUERY` task types for `gemini-embedding-001`, and response `embeddings[].values`. It also lists a 2,048-token input limit and 128–3072 flexible dimensions for `gemini-embedding-001` (recommended 768, 1536, 3072). The configured 1536 dimension matches `schema.sql` `vector(1536)`; `Settings.env()` now rejects other dimensions early instead of failing later in SQL.
+- Free model-list checks verified both configured models independently: `gemini-2.5-flash` is listed with `generateContent`; `gemini-embedding-001` is listed with `embedContent` and `asyncBatchEmbedContent`. The readiness script now checks these model listings and methods, not just key authentication. This is a free model-list request only; it does not prove quota or live generation/embedding capability.
+- Official Google pricing (checked 2026-12-18) lists Gemini 2.5 Flash at free tier USD 0 with paid input USD 0.30 / output USD 2.50 per million tokens, and `gemini-embedding-001` at free tier USD 0 with paid input USD 0.15 per million tokens. The pricing page also states free-tier data is used to improve Google products. The private `COPILOT_PRICES_JSON` entry uses the published chat rates for the configured provider; free-tier data terms and quota still need operator/privacy approval before any live call.
+- `GeminiEmbedder` now retries one transient 429/5xx or timeout/connect failure, fails closed on other HTTP errors, and raises `EmbeddingProviderError` without response bodies, URLs, or keys. It validates response JSON, count, list shape, finite numeric values, dimensions, and non-zero norms before normalizing vectors. No silent input truncation is set; inputs over the model limit fail as provider HTTP errors. New mock tests cover valid batches, normalization, task types, `gemini-embedding-2` `taskType` omission, malformed/truncated responses, wrong dimensions, zero vectors, 400/401/403 non-retry, 429 retry then safe failure, and timeout safe failure.
+- No live embedding or generation request was made. Provider/model usage was none; provider spend was USD $0.
+
+### Live smoke decision: blocked
+
+No live embedding ingest, generation, retrieval evaluation, or live model call ran. Exact blockers:
+
+1. The Neon `copilot_clause` table has 0 rows. Its non-production status and authorization for ingest were not independently confirmed, so no corpus ingest was run.
+2. The Redis UTC-day USD 1 spend cap covers generation requests only. Embedding calls in `ingest.py` and `PgRetrieval` are not reserved or settled by the Redis limiter, so the smoke cannot currently be hard-capped at USD 1 including embeddings.
+3. The free Gemini model-list check passed, but quota and live behavior are unverified. Free-tier data may be used to improve Google products.
+4. The exposed OpenAI key is treated as compromised and was not used as a fallback. Revocation remains unconfirmed.
+
+### CI verification and fix
+
+- `.github/workflows/ci.yml` parses with `js-yaml` and defines `offline`, `redis-integration`, and `integration-probe` jobs. The workflow keeps `permissions: contents: read`, uses a disposable `redis:7.4-alpine` service with no external secrets, pins AssetFlow base `60565e0`, and runs the fixture integration probe with no provider secrets.
+- **Remote CI did run:** push run `50117923225` for commit `925a82e` completed with conclusion `failure` and **zero jobs**. The workflow name fell back to `.github/workflows/ci.yml`. Root cause: `ASSETFLOW_ROOT: ${{ runner.temp }}/assetflow` in job-level `env`, where GitHub Actions does not allow the `runner` context. Fixed to the literal `/tmp/audit-copilot-assetflow`.
+- Earlier remote run `50067399751` at `91b25aa` succeeded for both then-existing jobs: `offline` and `redis-integration`.
+- AssetFlow and Audit Copilot repositories are public, so the CI job can clone the pinned AssetFlow base without a token. The companion patch applies cleanly to the pinned base. The integration job's remote result after this fix is recorded in the final report for this pass.
+
+### Repository cleanup
+
+- Confirmed the root `audit_copilot/`, `tests/`, `docs/`, `ui/`, and CI were canonical and newer than the nested snapshot: root has `limits.py`, additional docs, tests, and CI jobs that the snapshot lacks; all snapshot source files differed.
+- Removed the redundant `audit-copilot-service/` snapshot and stale `HANDOFF.txt` in a normal commit. Kept `assetflow-integration.patch` because the CI `integration-probe` job depends on it; documented its base commit and role in `README.md`. No Git history was rewritten.
+- No screenshots or demo GIF were created because no genuine browser capture was performed; no visuals were fabricated. The README architecture diagram remains text-based.
+
+### Retrieval reporting refinement
+
+- All 40 synthetic retrieval queries have 6 relevant clauses. With top-k = 5, recall@5 has a ceiling of 5/6 = 0.8333, and all-relevant-items-retrieved must be 0 for every query under this fixture design.
+- `evaluate.py` now reports and labels: `top_k`, `relevant_items_per_query_mean`, `top_k_ceiling_mean_recall_at_5`, `queries_with_recall_ceiling_below_1`, `all_relevant_items_retrieved_rate`, `all_relevant_items_retrieved_count`, `avoidable_wrong_topic_top5_total`, `avoidable_wrong_topic_top5_queries`, per-query fields, and a miss-logging note. A miss means at least one relevant clause is outside top-k, not that no relevant clause was returned.
+- **Fixture-only current metrics:** mean recall@5 **0.8125** (95% CI 0.7958–0.8292), mean ceiling **0.8333**, all-relevant retrieval rate **0.0**, 40 miss entries, **5** avoidable wrong-topic top-5 hits across **5** queries. Department/jurisdiction/date filtering, fail-closed metadata handling, relevance threshold 0.45, refusal behavior, and ranking logic were not weakened or changed. No reranker was added.
+
+### Local checks executed
+
+| Check | Command | Result |
+|---|---|---|
+| Python suite | `.venv/Scripts/python.exe -m pytest tests -q -rs` | **76 passed, 3 skipped** (real-Redis tests skip without env) |
+| Lint | `.venv/Scripts/python.exe -m ruff check audit_copilot tests tools scripts` | **passed** |
+| UI build | `node node_modules/vite/bin/vite.js build` in `ui/` | **passed** |
+| Fixture evaluation | `.venv/Scripts/python.exe -m audit_copilot.evaluate` | **50 cases, 40 queries, refusal rate 1.0**, fixture-only metrics above |
+| Real Redis integration | private `.env` Redis URL passed to `pytest tests/integration/test_real_redis_limits.py -q` | **3 passed** against configured TLS Redis |
+| Disposable integration probe | `ASSETFLOW_ROOT=../assetflow COPILOT_PYTHON=.venv/Scripts/python.exe node integration/real-stack.mjs` | **PASS** (fixture LLM; no paid call) |
+| Readiness check | `.venv/Scripts/python.exe scripts/check_live_readiness.py` | **exit 1**: only `database` failed (`copilot_clause` empty); prices, Redis, Gemini chat model listing, embedding config, and Gemini embedding model listing passed |
+| Workflow parse | `node` + `js-yaml` parse of `.github/workflows/ci.yml` | **OK**, jobs `offline, redis-integration, integration-probe`; integration env literal `/tmp/audit-copilot-assetflow` |
+| Diff whitespace | `git diff --check` | **passed** |
+
+### Label review and optional candidates
+
+- Label provenance remains **synthetic, single labeller** for all 30 citation-support pairs. No independent second labeller is available; no self-labelling or LLM substitute was used. This work remains blocked.
+- Optional candidates were reviewed and deliberately not implemented without separate approval or evidence: strict provider structured outputs (current JSON mode plus Pydantic validation retained), prompt/context caching (no sensitive evidence caching; free-tier data terms reviewed), pgvector iterative scans (no disposable filtered-plan benchmark yet; no migration), BM25/other extensions (not added; PostgreSQL `ts_rank_cd` retained), learned claim entailment (verbatim quote checks retained; no verifier added), threshold changes (0.45 unchanged; no paraphrase/adversarial calibration evidence), MCP Streamable HTTP (stdio retained; no profiling limitation), multi-replica state/caching (single-instance SQLite unchanged), SSE/progress (synchronous API unchanged), retention/export implementation (receipt operations note only; no purge), OpenTelemetry spans (not added; internal traces only), CI benchmark table (no benchmark published; fixture artifact only), and one-command demo stack (existing local demo Compose reviewed; no new paid or shared stack added).

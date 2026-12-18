@@ -5,6 +5,11 @@ import pytest
 from audit_copilot.config import Settings
 from audit_copilot.models import EvidenceReport
 from audit_copilot.providers import LLM, Budget
+from audit_copilot.retrieval import (
+    EmbeddingProviderError,
+    GeminiEmbedder,
+    make_embedder,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -100,6 +105,214 @@ def test_budget():
         b.spend(1)
     with pytest.raises(ValueError):
         Budget(max_input_chars=1).spend(2)
+
+
+async def test_gemini_embedder_batch_contract():
+    seen = []
+
+    def handle(req):
+        assert req.url.path.endswith("/models/gemini-embedding-001:batchEmbedContents")
+        assert "key=" not in str(req.url)
+        assert req.headers["x-goog-api-key"] == "test-gemini-key"
+        body = json.loads(req.content)
+        assert [r["model"] for r in body["requests"]] == [
+            "models/gemini-embedding-001",
+            "models/gemini-embedding-001",
+        ]
+        assert [r["content"]["parts"][0]["text"] for r in body["requests"]] == [
+            "alpha",
+            "beta",
+        ]
+        assert body["requests"][0]["embedContentConfig"] == {
+            "outputDimensionality": 4,
+            "taskType": "RETRIEVAL_DOCUMENT",
+        }
+        seen.append(body)
+        return httpx.Response(
+            200,
+            json={
+                "embeddings": [
+                    {"values": [3, 0, 4, 0]},
+                    {"values": [0, 5, 0, 0]},
+                ]
+            },
+        )
+
+    embedder = GeminiEmbedder(
+        "test-gemini-key",
+        "gemini-embedding-001",
+        4,
+        transport=httpx.MockTransport(handle),
+    )
+    vectors = await embedder.embed(["alpha", "beta"], task_type="document")
+    assert vectors[0] == pytest.approx([0.6, 0, 0.8, 0])
+    assert vectors[1] == pytest.approx([0, 1, 0, 0])
+    assert len(seen) == 1
+
+
+async def test_gemini_embedder_query_task_and_embedding_2():
+    def handle(req):
+        body = json.loads(req.content)
+        config = body["requests"][0]["embedContentConfig"]
+        if "gemini-embedding-2" in req.url.path:
+            assert "taskType" not in config
+        else:
+            assert config["taskType"] == "RETRIEVAL_QUERY"
+        assert config["outputDimensionality"] == 4
+        return httpx.Response(200, json={"embeddings": [{"values": [2, 2, 0, 0]}]})
+
+    transport = httpx.MockTransport(handle)
+    v1 = GeminiEmbedder("k", "gemini-embedding-001", 4, transport=transport)
+    query_vectors = await v1.embed(["query"], task_type="query")
+    assert query_vectors[0] == pytest.approx([0.70710678, 0.70710678, 0, 0])
+    v2 = GeminiEmbedder("k", "models/gemini-embedding-2", 4, transport=transport)
+    assert len(await v2.embed(["query"], task_type="query")) == 1
+
+
+async def test_gemini_embedder_rejects_invalid_responses():
+    with pytest.raises(ValueError, match="GEMINI_API_KEY"):
+        GeminiEmbedder("")
+    for payload in (
+        {"embeddings": []},
+        {"embeddings": [{"values": [1, 2]}]},
+        {"embeddings": [{"values": [0, 0, 0, 0]}]},
+        {"embeddings": [{"values": ["1", 0, 0, 0]}]},
+        {"embeddings": [None]},
+        {"items": []},
+    ):
+        embedder = GeminiEmbedder(
+            "k",
+            "gemini-embedding-001",
+            4,
+            transport=httpx.MockTransport(
+                lambda r, payload=payload: httpx.Response(200, json=payload)
+            ),
+            retry_delay=0,
+        )
+        with pytest.raises(ValueError, match="Embedding|embedding"):
+            await embedder.embed(["alpha"])
+    broken = GeminiEmbedder(
+        "k",
+        "gemini-embedding-001",
+        4,
+        transport=httpx.MockTransport(
+            lambda r: httpx.Response(200, content=b"not-json")
+        ),
+        retry_delay=0,
+    )
+    with pytest.raises(ValueError, match="Invalid embedding response"):
+        await broken.embed(["alpha"])
+
+
+async def test_gemini_embedder_retries_rate_limit_once():
+    calls = []
+
+    def handle(req):
+        calls.append(req.url.path)
+        if len(calls) == 1:
+            return httpx.Response(429, json={"error": "rate limited"})
+        return httpx.Response(200, json={"embeddings": [{"values": [3, 4, 0, 0]}]})
+
+    embedder = GeminiEmbedder(
+        "k",
+        "gemini-4-embedding",
+        4,
+        transport=httpx.MockTransport(handle),
+        retry_delay=0,
+    )
+    vectors = await embedder.embed(["alpha"])
+    assert vectors[0] == pytest.approx([0.6, 0.8, 0, 0])
+    assert len(calls) == 2
+
+
+async def test_gemini_embedder_errors_are_safe_and_not_retried():
+    calls = []
+
+    def rate_limited(req):
+        calls.append(req.url.path)
+        return httpx.Response(
+            429, json={"error": "secret-provider-body test-key-value"}
+        )
+
+    for status in (400, 401, 403):
+        calls.clear()
+        embedder = GeminiEmbedder(
+            "test-key-value",
+            "gemini-embedding-001",
+            4,
+            transport=httpx.MockTransport(
+                lambda r, status=status: (
+                    calls.append(r.url.path)
+                    or httpx.Response(
+                        status, json={"error": "secret-provider-body test-key-value"}
+                    )
+                )
+            ),
+            retry_delay=0,
+        )
+        with pytest.raises(EmbeddingProviderError) as exc:
+            await embedder.embed(["alpha"])
+        assert f"HTTP {status}" in str(exc.value)
+        assert len(calls) == 1
+        assert "test-key-value" not in str(exc.value)
+        assert "secret-provider-body" not in str(exc.value)
+
+    calls.clear()
+    limited = GeminiEmbedder(
+        "test-key-value",
+        "gemini-embedding-001",
+        4,
+        transport=httpx.MockTransport(rate_limited),
+        retry_delay=0,
+    )
+    with pytest.raises(EmbeddingProviderError, match="HTTP 429") as exc:
+        await limited.embed(["alpha"])
+    assert len(calls) == 2
+    assert "test-key-value" not in str(exc.value)
+
+
+def timeout_handler(req):
+    raise httpx.ReadTimeout("secret-timeout-detail test-key-value")
+
+
+async def test_gemini_embedder_timeout_is_safe():
+    calls = []
+
+    def handler(req):
+        calls.append(req.url.path)
+        timeout_handler(req)
+
+    embedder = GeminiEmbedder(
+        "test-key-value",
+        "gemini-embedding-001",
+        4,
+        transport=httpx.MockTransport(handler),
+        retry_delay=0,
+    )
+    with pytest.raises(EmbeddingProviderError, match="timed out|connect") as exc:
+        await embedder.embed(["alpha"])
+    assert len(calls) == 2
+    assert "secret-timeout-detail" not in str(exc.value)
+    assert "test-key-value" not in str(exc.value)
+
+
+def test_make_embedder_follows_configured_provider(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    gemini = make_embedder(
+        Settings(
+            provider="gemini",
+            embedding_provider="gemini",
+            embedding_model="gemini-embedding-001",
+        )
+    )
+    assert isinstance(gemini, GeminiEmbedder)
+    assert gemini.model == "gemini-embedding-001"
+    assert isinstance(make_embedder(Settings(provider="gemini")), GeminiEmbedder)
+    with pytest.raises(ValueError, match="OPENAI_API_KEY"):
+        make_embedder(Settings(provider="openai"))
+    with pytest.raises(ValueError, match="Unsupported embedding provider"):
+        make_embedder(Settings(provider="openai", embedding_provider="other"))
 
 
 def test_cost_requires_explicit_rates(monkeypatch):

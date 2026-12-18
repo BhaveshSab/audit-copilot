@@ -3,7 +3,8 @@
 Loads an env file (or the current environment), validates config, and checks:
 1. pgvector database reachability and policy corpus rows;
 2. Redis ping;
-3. provider key presence and a free auth check (model list).
+3. generation and embedding provider key presence with free auth checks
+   (model list).
 It never prints secrets, never ingests, and never calls a paid generation or
 embedding endpoint. Exit status is 0 only when all required checks pass.
 """
@@ -23,6 +24,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from audit_copilot.config import Settings  # noqa: E402
+from audit_copilot.retrieval import make_embedder  # noqa: E402
 
 
 def load_env_file(path: Path):
@@ -98,24 +100,110 @@ async def check_redis(url):
         await client.aclose()
 
 
-async def check_provider(settings):
-    if settings.provider == "openai":
-        key = os.getenv("OPENAI_API_KEY", "")
-        url = "https://api.openai.com/v1/models"
-        headers = {"Authorization": f"Bearer {key}"}
-    elif settings.provider == "gemini":
-        key = os.getenv("GEMINI_API_KEY", "")
+async def load_provider_models(provider, key):
+    if provider == "gemini":
         url = "https://generativelanguage.googleapis.com/v1beta/models"
         headers = {"x-goog-api-key": key}
+        models = {}
+        params = {"pageSize": 1000}
+        async with httpx.AsyncClient(timeout=20) as client:
+            for _ in range(10):
+                response = await client.get(url, headers=headers, params=params)
+                if response.status_code != 200:
+                    return None, response.status_code
+                data = response.json()
+                for item in data.get("models", []):
+                    name = str(item.get("name", "")).removeprefix("models/")
+                    if name:
+                        models[name] = set(
+                            item.get("supportedGenerationMethods") or []
+                        )
+                token = data.get("nextPageToken")
+                if not token:
+                    break
+                params = {"pageSize": 1000, "pageToken": token}
+        return models, 200
+    if provider == "openai":
+        url = "https://api.openai.com/v1/models"
+        headers = {"Authorization": f"Bearer {key}"}
+        async with httpx.AsyncClient(timeout=20) as client:
+            response = await client.get(url, headers=headers)
+        if response.status_code != 200:
+            return None, response.status_code
+        data = response.json()
+        return {
+            str(item.get("id", "")): set()
+            for item in data.get("data", [])
+            if item.get("id")
+        }, 200
+    return None, None
+
+
+async def check_provider_key(provider, model=None, required_methods=None):
+    if provider == "openai":
+        key = os.getenv("OPENAI_API_KEY", "")
+    elif provider == "gemini":
+        key = os.getenv("GEMINI_API_KEY", "")
     else:
-        return False, f"unsupported provider {settings.provider}"
+        return False, f"unsupported provider {provider}"
     if not key:
-        return False, f"missing API key for {settings.provider}"
-    async with httpx.AsyncClient(timeout=20) as client:
-        response = await client.get(url, headers=headers)
-    if response.status_code != 200:
-        return False, f"{settings.provider} auth returned HTTP {response.status_code}"
-    return True, f"{settings.provider} key authenticates (credits and quota not checked)"
+        return False, f"missing API key for {provider}"
+    models, status = await load_provider_models(provider, key)
+    if status is None:
+        return False, f"unsupported provider {provider}"
+    if status != 200:
+        return False, f"{provider} auth returned HTTP {status}"
+    detail = f"{provider} key authenticates (credits and quota not checked)"
+    if model:
+        normalized = model.removeprefix("models/")
+        methods = models.get(normalized)
+        if methods is None:
+            return (
+                False,
+                f"{provider} key authenticates, but configured model {normalized} is not listed",
+            )
+        if required_methods:
+            available = methods & set(required_methods)
+            if not available:
+                return (
+                    False,
+                    f"{provider} model {normalized} is listed without an expected method; "
+                    f"found {', '.join(sorted(methods)) or 'none'}",
+                )
+            detail = (
+                f"{provider} key authenticates; model {normalized} listed "
+                f"({', '.join(sorted(available))}); credits and quota not checked"
+            )
+        else:
+            detail = (
+                f"{provider} key authenticates; model {normalized} listed; "
+                "credits and quota not checked"
+            )
+    return True, detail
+
+
+async def check_provider(settings):
+    model = (
+        settings.gemini_model
+        if settings.provider == "gemini"
+        else settings.openai_model
+    )
+    required = ["generateContent"] if settings.provider == "gemini" else None
+    return await check_provider_key(
+        settings.provider, model=model, required_methods=required
+    )
+
+
+async def check_embedding_provider(settings, model=None):
+    provider = settings.embedding_provider or settings.provider
+    required = (
+        ["embedContent", "batchEmbedContents", "asyncBatchEmbedContent"]
+        if provider == "gemini"
+        else None
+    )
+    return await check_provider_key(
+        provider, model=model, required_methods=required
+    )
 
 
 async def run(env_file):
@@ -172,6 +260,24 @@ async def run(env_file):
     except Exception as exc:
         ok, detail = False, f"{type(exc).__name__}: {str(exc)[:160]}"
     record("provider", ok, detail)
+
+    embedder = None
+    try:
+        embedder = make_embedder(settings)
+        record(
+            "embeddings",
+            True,
+            f"provider={embedder.provider} model={embedder.model} dim={embedder.dim}",
+        )
+    except Exception as exc:
+        record("embeddings", False, f"{type(exc).__name__}: {str(exc)[:160]}")
+    try:
+        ok, detail = await check_embedding_provider(
+            settings, model=embedder.model if embedder else None
+        )
+    except Exception as exc:
+        ok, detail = False, f"{type(exc).__name__}: {str(exc)[:160]}"
+    record("embedding_provider", ok, detail)
 
     failed = [name for name, ok, _ in results if not ok]
     if failed:

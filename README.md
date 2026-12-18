@@ -7,7 +7,7 @@ Evidence-grounded audit investigations with **official MCP**, **PostgreSQL full-
 - **Implemented locally:** refusal gate, claim-level verbatim citation verification, 50 synthetic evaluation cases, digest-based stale-evidence checks, Redis-backed concurrency/rate limits and daily spend reservations, input-field allow-listing, and review UI support.
 - **Tested with fixtures:** see `docs/VERIFICATION.md` and the current run notes below. Fixture evaluations are engineering-only, not model-quality evidence.
 - **Redis integration tested:** the 3 real-Redis tests passed against a remote TLS Redis service. The remote test timing was adjusted for network latency. CI has a Redis service job and a disposable integration-probe job.
-- **Live provider blocked:** a Gemini key passes the free model-list auth check, and the code supports Gemini for generation. Live embeddings are only implemented for OpenAI in this codebase. No funded embedding key is configured, so live embedding ingest and live generation did not run. No model charge was made. No live-model-quality claim exists.
+- **Live provider blocked:** a Gemini key passes the free model-list auth check, and the code supports Gemini for generation and embeddings (`GeminiEmbedder`). Embedding provider defaults to `LLM_PROVIDER` and can be set with `COPILOT_EMBEDDING_PROVIDER`. The policy database still has 0 clause rows, so live embedding ingest and live generation did not run. No model charge was made. No live-model-quality claim exists.
 - **Not deployed:** no production deployment and no staging/production migration occurred. The AssetFlow companion change is committed locally on `feature/audit-copilot-integration` (`e852a1f`) and was not pushed.
 
 This service was built in `assetflow/audit-copilot/` on the existing Arena branch. AssetFlow's companion changes remain in the separate current AssetFlow working tree. No production migration or LLM charge was performed.
@@ -22,14 +22,14 @@ Interpret “phases 2–5” as: **2 retrieval/corpus; 3 evidence/policy agents 
 | Delegated JWT / scope / read-only agent tools | Yes, ADMIN/ASSET_MANAGER MVP | Denial, binding, unknown-tool and role tests |
 | 65 policy clauses (5 inactive) | Authored **demo** corpus with explicit department, jurisdiction, and effective-date metadata | Schema/ID/applicability tests; not real organizational policy |
 | Hybrid PostgreSQL FTS + pgvector | Yes, reciprocal-rank fusion | Executed on PostgreSQL-WASM with actual pgvector extension and deterministic fixture embeddings |
-| Semantic embeddings | OpenAI adapter only (no Gemini embedding adapter) | Free auth check only; live embedding ingest not run; no embeddings ingested |
+| Semantic embeddings | OpenAI and Gemini adapters | Mocked HTTP contract tests; free Gemini auth check passed; live embedding ingest not run; no embeddings ingested |
 | Separate evidence / policy / adjudicator capabilities | Yes | Source/quote validation, reference-denial, budget and timeout tests |
 | OpenAI + Gemini, transient retry/failover | Yes | Mock HTTP contract tests; free model-list auth checks passed for both keys; **no live generation call; not live-provider verification** |
 | Human approval / reject / stale protection | Yes | Real API + DB test, UI tests, idempotent retry and ambiguous-response tests |
 | 50 cases (30 baseline + 20 stress), 40 retrieval queries, 10 unknown questions | Synthetic evaluation data + runner | Fixture harness executed; **not LLM accuracy evidence** |
 | Single / multi / no-retrieval ablation | Yes | Fixture execution proven; live model comparison pending |
 | Tokens / latency / cost | Usage trace + explicit-price calculation; Redis UTC-day reservation/settlement cap in live mode | Real Redis: 3/3 integration tests passed (shared concurrency/rate, spend reserve/settle, fail-closed without prices). Live provider call not executed |
-| Docker / CI | Definitions included; CI has offline, real-Redis and disposable integration-probe jobs | Real-Redis tests passed locally against remote TLS Redis; integration probe passed locally; GitHub workflow not remotely executed |
+| Docker / CI | Definitions included; CI has offline, real-Redis and disposable integration-probe jobs | Offline and real-Redis jobs passed remotely at `91b25aa`; integration-probe passed locally with fixtures; remote run at `925a82e` failed before jobs started because of an invalid job-level `runner.temp` expression (fixed) |
 
 **No claim that multiple agents improve accuracy. No claim that citation existence proves entailment.**
 
@@ -102,7 +102,7 @@ Before a live run, run the read-only readiness check. It loads `.env` if present
 python scripts/check_live_readiness.py
 ```
 
-It checks config, price parsing, pgvector table/corpus rows, Redis ping, and provider key auth. It does not verify provider credits or output quality.
+It checks config, price parsing, pgvector table/corpus rows, Redis ping, generation provider key auth/model listing, and embedding provider key auth/model listing. It does not verify provider credits, quotas or output quality.
 
 ## Testing
 
@@ -141,6 +141,8 @@ python -m audit_copilot.evaluate --mode live --allow-paid-llm --limit 1
 ```
 
 The evaluation uses synthetic tool records and the configured live LLM/retriever. It does NOT write to AssetFlow. Live app integration with real evidence remains a separate acceptance check. Raw prompts/outputs may contain private data; evaluation fixtures here are synthetic, but your replacements need access/retention controls.
+
+The companion AssetFlow changes are captured in `assetflow-integration.patch` (base commit `60565e0ab62be6fd5f9dbdf3d8b3749a97c36535`, matching local branch `feature/audit-copilot-integration` at `e852a1f`). The CI integration-probe job applies this patch to the pinned base commit in a disposable temporary directory. Do not remove the patch while that job or a downstream AssetFlow review depends on it.
 
 ## Architecture
 

@@ -5,7 +5,6 @@ import asyncio
 import json
 import logging
 import math
-import os
 import random
 import time
 from collections import Counter
@@ -16,7 +15,7 @@ from .assetflow import ScopeError
 from .config import Settings
 from .models import Investigate
 from .providers import LLM
-from .retrieval import DemoRetrieval, OpenAIEmbedder, PgRetrieval
+from .retrieval import DemoRetrieval, PgRetrieval, make_embedder
 
 ROOT = Path(__file__).resolve().parents[1]
 log = logging.getLogger(__name__)
@@ -182,19 +181,18 @@ async def evaluate(mode="fixture", limit=None):
     retriever = (
         DemoRetrieval()
         if mode == "fixture"
-        else PgRetrieval(
-            settings.database_url,
-            OpenAIEmbedder(
-                os.environ.get("OPENAI_API_KEY", ""),
-                settings.embedding_model,
-                settings.embedding_dim,
-            ),
-        )
+        else PgRetrieval(settings.database_url, make_embedder(settings))
     )
     cases = json.loads((ROOT / "evals/cases.json").read_text())[:limit]
     queries = json.loads((ROOT / "evals/retrieval.json").read_text())[:limit]
     unknown = json.loads((ROOT / "evals/refusals.json").read_text())[:limit]
+    retrieval_k = 5
     retrieval_scores = []
+    recall_ceilings = []
+    relevant_counts = []
+    all_relevant_retrieved = []
+    wrong_topic_hits = []
+    wrong_topic_queries = 0
     top_hits = []
     retrieval_misses = []
     for q in queries:
@@ -203,8 +201,18 @@ async def evaluate(mode="fixture", limit=None):
         )
         ids = {c.id for c in hits}
         relevant = set(q["relevant"])
+        relevant_count = len(relevant)
+        retrieved_relevant = len(ids & relevant)
         missing_ids = sorted(relevant - ids)
-        retrieval_scores.append(len(ids & relevant) / len(relevant))
+        wrong_ids = sorted(ids - relevant)
+        recall = retrieved_relevant / relevant_count if relevant_count else 0.0
+        ceiling = min(retrieval_k, relevant_count) / relevant_count if relevant_count else 0.0
+        retrieval_scores.append(recall)
+        recall_ceilings.append(ceiling)
+        relevant_counts.append(relevant_count)
+        all_relevant_retrieved.append(retrieved_relevant == relevant_count)
+        wrong_topic_hits.extend(wrong_ids)
+        wrong_topic_queries += int(bool(wrong_ids))
         if missing_ids:
             miss = {"id": q["id"], "missing_relevant_ids": missing_ids}
             retrieval_misses.append(miss)
@@ -213,9 +221,14 @@ async def evaluate(mode="fixture", limit=None):
             {
                 "id": q["id"],
                 "hits": sorted(ids),
+                "relevant_count": relevant_count,
+                "retrieved_relevant_count": retrieved_relevant,
                 "missing_relevant_ids": missing_ids,
-                "recall_at_5": retrieval_scores[-1],
-                "relevance_precision_at_5": len(ids & relevant) / len(ids)
+                "wrong_topic_hits": wrong_ids,
+                "all_relevant_retrieved": retrieved_relevant == relevant_count,
+                "recall_at_5": recall,
+                "recall_at_5_ceiling": ceiling,
+                "relevance_precision_at_5": retrieved_relevant / len(ids)
                 if ids
                 else 0,
                 "retrieval_diagnostics": diagnostics,
@@ -339,8 +352,26 @@ async def evaluate(mode="fixture", limit=None):
         "retrieval": {
             "claim_scope": "ENGINEERING FIXTURE HARNESS ONLY; NOT MODEL QUALITY" if mode == "fixture" else "SYNTHETIC LABELLED EVALUATION; NOT REAL AUDITOR VALIDATION",
             "fixture_only": mode == "fixture",
+            "top_k": retrieval_k,
             "mean_recall_at_5": sum(retrieval_scores) / len(retrieval_scores),
             "confidence_interval_95": bootstrap_mean_ci(retrieval_scores),
+            "relevant_items_per_query_mean": sum(relevant_counts) / len(relevant_counts)
+            if relevant_counts
+            else 0.0,
+            "top_k_ceiling_mean_recall_at_5": sum(recall_ceilings) / len(recall_ceilings)
+            if recall_ceilings
+            else 0.0,
+            "queries_with_recall_ceiling_below_1": sum(
+                1 for ceiling in recall_ceilings if ceiling < 1
+            ),
+            "all_relevant_items_retrieved_rate": sum(all_relevant_retrieved)
+            / len(all_relevant_retrieved)
+            if all_relevant_retrieved
+            else 0.0,
+            "all_relevant_items_retrieved_count": sum(all_relevant_retrieved),
+            "avoidable_wrong_topic_top5_total": len(wrong_topic_hits),
+            "avoidable_wrong_topic_top5_queries": wrong_topic_queries,
+            "miss_logging_note": "A logged miss means at least one relevant clause is outside top-k; it does not mean no relevant clauses were retrieved. Recall@5 cannot exceed top-k divided by the relevant clause count.",
             "misses": retrieval_misses,
             "per_query": top_hits,
         },
@@ -352,6 +383,7 @@ async def evaluate(mode="fixture", limit=None):
         "limitations": [
             "Authored synthetic policy and gold labels need independent review.",
             "Fixture embeddings are hash vectors, not semantic embeddings.",
+            "Retrieval recall@5 has a top-k ceiling when a query has more than five relevant clauses.",
             "Citation existence does not prove entailment.",
             "No-retrieval ablation retains citation safety and may therefore refuse more often.",
             "No claim that multiple agents outperform a single agent.",

@@ -29,9 +29,22 @@ async def test_full_fixture_eval_is_labelled_and_retains_errors():
     assert result["claim_support_evaluation"]["pairs"] == 30
     assert result["claim_support_evaluation"]["label_provenance"] == "synthetic, single labeller"
     assert result["claim_support_evaluation"]["citation_existence_precision"] == 28 / 30
-    assert result["retrieval"]["fixture_only"] is True
-    assert "NOT MODEL QUALITY" in result["retrieval"]["claim_scope"]
-    assert result["retrieval"]["misses"]
+    retrieval = result["retrieval"]
+    assert retrieval["fixture_only"] is True
+    assert "NOT MODEL QUALITY" in retrieval["claim_scope"]
+    assert retrieval["misses"]
+    assert retrieval["top_k"] == 5
+    assert retrieval["relevant_items_per_query_mean"] == 6.0
+    assert retrieval["top_k_ceiling_mean_recall_at_5"] == 5 / 6
+    assert retrieval["queries_with_recall_ceiling_below_1"] == 40
+    assert retrieval["all_relevant_items_retrieved_rate"] == 0.0
+    assert retrieval["all_relevant_items_retrieved_count"] == 0
+    assert retrieval["avoidable_wrong_topic_top5_total"] == 5
+    assert retrieval["avoidable_wrong_topic_top5_queries"] == 5
+    assert retrieval["mean_recall_at_5"] == 0.8125
+    assert len(retrieval["misses"]) == 40
+    assert all(q["relevant_count"] == 6 for q in retrieval["per_query"])
+    assert all(q["recall_at_5_ceiling"] == 5 / 6 for q in retrieval["per_query"])
     assert result["refusal_rate"] == 1.0
     for v in result["variants"].values():
         assert v["fixture_only"] is True

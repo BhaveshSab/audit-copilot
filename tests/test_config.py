@@ -35,6 +35,42 @@ def test_mcp_read_config_omits_runtime_controls_but_still_validates_url(monkeypa
         Settings.env(require_runtime_controls=False)
 
 
+def test_embedding_provider_defaults_follow_llm_provider(monkeypatch):
+    for name in (
+        "COPILOT_EMBEDDING_PROVIDER",
+        "COPILOT_EMBEDDING_MODEL",
+        "COPILOT_EMBEDDING_DIM",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    settings = Settings.env()
+    assert settings.embedding_provider == "gemini"
+    assert settings.embedding_model == "gemini-embedding-001"
+    assert settings.embedding_dim == 1536
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    settings = Settings.env()
+    assert settings.embedding_provider == "openai"
+    assert settings.embedding_model == "text-embedding-3-small"
+
+
+def test_embedding_config_override_and_validation(monkeypatch):
+    monkeypatch.setenv("COPILOT_EMBEDDING_PROVIDER", "openai")
+    monkeypatch.setenv("COPILOT_EMBEDDING_MODEL", "custom-embedding")
+    monkeypatch.setenv("COPILOT_EMBEDDING_DIM", "1536")
+    settings = Settings.env()
+    assert settings.embedding_provider == "openai"
+    assert settings.embedding_model == "custom-embedding"
+    assert settings.embedding_dim == 1536
+    monkeypatch.setenv("COPILOT_EMBEDDING_PROVIDER", "other")
+    with pytest.raises(ValueError, match="embedding provider"):
+        Settings.env()
+    monkeypatch.setenv("COPILOT_EMBEDDING_PROVIDER", "gemini")
+    for dim in ("768", "0"):
+        monkeypatch.setenv("COPILOT_EMBEDDING_DIM", dim)
+        with pytest.raises(ValueError, match="EMBEDDING_DIM"):
+            Settings.env()
+
+
 def test_invalid_threshold_or_agent_mode_fails_closed(monkeypatch):
     monkeypatch.setenv("COPILOT_RELEVANCE_THRESHOLD", "1.1")
     with pytest.raises(ValueError, match="RELEVANCE_THRESHOLD"):

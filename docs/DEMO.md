@@ -32,7 +32,7 @@ Demo login values:
 
 ```bash
 .venv/bin/python -m pytest tests -q -rs
-.venv/bin/python -m ruff check audit_copilot tests tools
+.venv/bin/python -m ruff check audit_copilot tests tools scripts
 .venv/bin/python -m audit_copilot.evaluate
 npm ci --prefix ui && npm run build --prefix ui
 ```
@@ -60,6 +60,14 @@ Without Docker, point the tests at any disposable test Redis (never production):
 COPILOT_TEST_REDIS_URL=redis://127.0.0.1:6379/0 \
 .venv/bin/python -m pytest tests/integration/test_real_redis_limits.py -q
 ```
+
+Read-only live readiness check (optional; loads private `.env` if present, makes no paid call, and prints no secrets):
+
+```bash
+.venv/bin/python scripts/check_live_readiness.py
+```
+
+It checks configuration and prices, the pgvector table row count, Redis ping, and free model-list listings for the configured chat and embedding models. It does not verify credits, quota, or live model output.
 
 ## Synthetic demo data and expected outputs
 
@@ -110,6 +118,8 @@ Expected normal path:
 
 **How do you stop hallucinated citations?** Citations reference collected evidence IDs or retrieved clause IDs, and quoted text must match the source verbatim. Unfetched IDs or non-verbatim quotes are rejected. Verbatim matching does not prove the claim is logically supported; human review is still required.
 
+**What does the retrieval score mean, and what is the recall@5 ceiling?** Each of the 40 synthetic fixture queries lists 6 relevant clauses, but retrieval returns top 5. Therefore recall@5 cannot exceed 5/6 (0.8333). The fixture retriever currently gets mean recall@5 0.8125, retrieves all 5 possible relevant clauses on most queries, and leaves 5 wrong-topic clauses across top-5 results. The miss log records at least one missing relevant ID per query; it does not mean zero relevant clauses were returned. These are fixture-only results, not live retrieval quality.
+
 **How does policy scope work?** Every clause has department, jurisdiction, effective-from, and effective-to metadata. Missing context or metadata fails closed. Wrong scope, future, and expired clauses are excluded before model exposure and logged with reason codes. No reranker is used.
 
 **How is authorization enforced?** The service revalidates the delegated AssetFlow JWT on each request through `/auth/me`. Only `ADMIN` and `ASSET_MANAGER` are allowed in this MVP. The MCP boundary checks cycle status, item membership, and item-to-asset binding on every read.
@@ -124,7 +134,7 @@ Expected normal path:
 
 **What are the main limitations?** No live-provider output or real-auditor evaluation has run. Fixture results are engineering checks only. Evidence and policy citations prove provenance, not entailment. The SQLite journal is local and not encrypted. The service is not production-hardened or multi-tenant.
 
-**What is not done?** No production deployment, no staging/production migration, no live model calls, and no independent second-labeller review. Real Redis integration tests passed against a remote TLS service. The live provider smoke is blocked: the code has a Gemini chat adapter, but live embeddings only use OpenAI, and no funded OpenAI embedding key is configured.
+**What is not done?** No production deployment, no staging/production migration, no live model calls, and no independent second-labeller review. Real Redis integration tests passed against a remote TLS service. The live provider smoke is blocked: both Gemini chat and Gemini embedding adapters exist, but the policy database is still empty, no live embedding ingest has run, and embedding API usage is not included in the Redis daily spend cap. The free Gemini model-list check passed, but quota and live output quality remain unverified.
 
 ## Cleanup
 

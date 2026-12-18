@@ -53,7 +53,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      ASSETFLOW_ROOT: ${{ runner.temp }}/assetflow
+      ASSETFLOW_ROOT: /tmp/audit-copilot-assetflow
       COPILOT_PYTHON: python
     steps:
       - uses: actions/checkout@v4

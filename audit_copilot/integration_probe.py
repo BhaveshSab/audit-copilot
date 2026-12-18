@@ -32,7 +32,7 @@ class FixtureLimits:
 class FixtureEmbedder:
     model = "local-hash-fixture-1536"
 
-    async def embed(self, texts):
+    async def embed(self, texts, *, task_type=None):
         return [local_vector(t, 1536) for t in texts]
 
 
