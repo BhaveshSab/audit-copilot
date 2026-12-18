@@ -285,7 +285,8 @@ No live embedding ingest, generation, retrieval evaluation, or live model call r
 - `.github/workflows/ci.yml` parses with `js-yaml` and defines `offline`, `redis-integration`, and `integration-probe` jobs. The workflow keeps `permissions: contents: read`, uses a disposable `redis:7.4-alpine` service with no external secrets, pins AssetFlow base `60565e0`, and runs the fixture integration probe with no provider secrets.
 - **Remote CI did run:** push run `50117923225` for commit `925a82e` completed with conclusion `failure` and **zero jobs**. The workflow name fell back to `.github/workflows/ci.yml`. Root cause: `ASSETFLOW_ROOT: ${{ runner.temp }}/assetflow` in job-level `env`, where GitHub Actions does not allow the `runner` context. Fixed to the literal `/tmp/audit-copilot-assetflow`.
 - Earlier remote run `50067399751` at `91b25aa` succeeded for both then-existing jobs: `offline` and `redis-integration`.
-- AssetFlow and Audit Copilot repositories are public, so the CI job can clone the pinned AssetFlow base without a token. The companion patch applies cleanly to the pinned base. The integration job's remote result after this fix is recorded in the final report for this pass.
+- AssetFlow and Audit Copilot repositories are public, so the CI job can clone the pinned AssetFlow base without a token. The companion patch applies cleanly to the pinned base.
+- Follow-up remote run `50259745868` at `400fe7f` executed all three jobs after the workflow fix: `redis-integration` and `integration-probe` passed; `offline` failed only because a new exact float assertion (`0.833333333333333` vs `5/6`) differed by platform/Python 3.11 summation. The assertion was changed to an approximate comparison; the final run result is recorded in the final report.
 
 ### Repository cleanup
 
