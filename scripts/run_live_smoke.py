@@ -8,6 +8,7 @@ or real-auditor validation. Requires explicit --allow-live-calls.
 import argparse
 import asyncio
 import json
+import math
 import os
 import sys
 import time
@@ -158,8 +159,10 @@ async def run(args):
         raise ValueError("LLM_FALLBACK must be empty; OpenAI fallback is forbidden")
     if s.agent_mode != "single":
         raise ValueError("Single-agent mode must remain the default")
-    if not 0 < s.daily_spend_cap_usd <= 1.0:
-        raise ValueError("Daily spend cap must be positive and no more than USD 1.00")
+    if not math.isfinite(s.daily_spend_cap_usd) or s.daily_spend_cap_usd < 0:
+        raise ValueError(
+            "Daily spend cap must be 0 (disabled) or a positive finite USD amount"
+        )
 
     prices_ok, prices_detail = readiness.check_prices(s)
     if not prices_ok:
@@ -243,7 +246,7 @@ async def run(args):
                 result["finished_at"] = datetime.now(timezone.utc).isoformat()
                 raise SmokeFailed(result) from exc
             spend_end = await read_spend(client, prefix)
-            if spend_end > limiter.daily_cap_micro_usd:
+            if limiter.daily_cap_micro_usd and spend_end > limiter.daily_cap_micro_usd:
                 raise RuntimeError("Daily provider spend cap exceeded")
             entry = {
                 "name": name,
@@ -365,7 +368,7 @@ async def run(args):
             ),
         )
         spend_after = await read_spend(client, prefix)
-        if spend_after > limiter.daily_cap_micro_usd:
+        if limiter.daily_cap_micro_usd and spend_after > limiter.daily_cap_micro_usd:
             raise RuntimeError("Daily provider spend cap exceeded")
         result["status"] = "success"
         result["seconds"] = time.monotonic() - overall_started

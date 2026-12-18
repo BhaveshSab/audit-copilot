@@ -45,7 +45,7 @@ class ScriptModelRedis:
         if script == RESERVE_SPEND_SCRIPT:
             key = keys[0]
             current, requested, cap = self.values.get(key, 0), int(argv[0]), int(argv[1])
-            if current + requested > cap:
+            if cap > 0 and current + requested > cap:
                 return 0
             self.values[key] = current + requested
             return 1
@@ -81,3 +81,12 @@ async def test_spend_reservation_and_settlement_script_model():
     await first.settle_daily_spend(reservation, 0.20)
     next_reservation = await second.reserve_daily_spend(0.40)
     assert next_reservation.micro_usd == 400_000
+
+
+async def test_disabled_cap_still_records_spend():
+    shared = ScriptModelRedis()
+    limits = RedisLimits(shared, daily_spend_cap_usd=0.0, prefix="uncapped")
+    reservation = await limits.reserve_daily_spend(5.0)
+    assert reservation.micro_usd == 5_000_000
+    await limits.settle_daily_spend(reservation, 4.25)
+    assert list(shared.values.values()) == [4_250_000]

@@ -7,7 +7,7 @@
 - Python 3.11+ and Node 22.
 - No API key, Redis, Docker, or vector database is needed for the zero-cost demo.
 - Run commands from the `audit-copilot` repository root.
-- Windows note: use `.venv\Scripts\python.exe` instead of `.venv/bin/python`, and use PowerShell/WSL syntax for activation.
+- Windows note: use `.venv\Scripts\python.exe` instead of `.venv/bin/python`, and use PowerShell/WSL syntax for activation. `scripts/serve_live.py` sets a psycopg-compatible event loop on Windows and loads `.env` when present.
 
 ## Exact setup and startup commands
 
@@ -18,7 +18,7 @@ python -m pip install -r requirements.lock
 python -m pip install --no-deps -e .
 npm ci --prefix ui
 npm run build --prefix ui
-python -m uvicorn audit_copilot.app:create_app --factory --host 127.0.0.1 --port 8000 --no-access-log
+python scripts/serve_live.py --host 127.0.0.1 --port 8000
 ```
 
 Open `http://127.0.0.1:8000`.
@@ -73,7 +73,7 @@ It checks configuration and chat + embedding prices, pgvector version and `vecto
 python scripts/run_live_smoke.py --allow-live-calls
 ```
 
-It requires `--allow-live-calls`, live mode, Gemini chat and embedding providers, an empty fallback, single-agent mode, and a daily cap at or below USD 1. It writes `artifacts/live-smoke.json` (ignored) and prints a safe summary without secrets or prompts. Do not run it against real evidence or prefill the database with non-synthetic policies.
+It requires `--allow-live-calls`, live mode, Gemini chat and embedding providers, an empty fallback, single-agent mode, and a valid non-negative daily cap (0 disables the cap). It writes `artifacts/live-smoke.json` (ignored) and prints a safe summary without secrets or prompts. Do not run it against real evidence or prefill the database with non-synthetic policies.
 
 ## Synthetic demo data and expected outputs
 

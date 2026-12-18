@@ -23,6 +23,14 @@ def test_live_mode_requires_shared_redis_and_finite_spend_cap(monkeypatch):
         Settings.env()
 
 
+def test_spend_cap_defaults_to_disabled_and_rejects_negative(monkeypatch):
+    monkeypatch.delenv("COPILOT_DAILY_SPEND_CAP_USD", raising=False)
+    assert Settings.env().daily_spend_cap_usd == 0.0
+    monkeypatch.setenv("COPILOT_DAILY_SPEND_CAP_USD", "-1")
+    with pytest.raises(ValueError, match="DAILY_SPEND_CAP"):
+        Settings.env()
+
+
 def test_mcp_read_config_omits_runtime_controls_but_still_validates_url(monkeypatch):
     monkeypatch.setenv("COPILOT_MODE", "live")
     monkeypatch.setenv("ASSETFLOW_URL", "https://assetflow.example/api")

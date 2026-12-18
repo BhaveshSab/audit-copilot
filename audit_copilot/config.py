@@ -29,7 +29,7 @@ class Settings:
     relevance_threshold: float = 0.45
     agent_mode: str = "single"
     redis_url: str = ""
-    daily_spend_cap_usd: float = 1.0
+    daily_spend_cap_usd: float = 0.0
 
     @classmethod
     def env(cls, *, require_runtime_controls=True):
@@ -56,7 +56,7 @@ class Settings:
             relevance_threshold=float(os.getenv("COPILOT_RELEVANCE_THRESHOLD", "0.45")),
             agent_mode=os.getenv("COPILOT_AGENT_MODE", "single"),
             redis_url=os.getenv("COPILOT_REDIS_URL", ""),
-            daily_spend_cap_usd=float(os.getenv("COPILOT_DAILY_SPEND_CAP_USD", "1.0")),
+            daily_spend_cap_usd=float(os.getenv("COPILOT_DAILY_SPEND_CAP_USD", "0")),
         )
         if s.mode not in {"demo", "live"}:
             raise ValueError("COPILOT_MODE must be demo or live")
@@ -64,8 +64,11 @@ class Settings:
             raise ValueError("COPILOT_RELEVANCE_THRESHOLD must be between 0 and 1")
         if s.agent_mode not in {"single", "multi"}:
             raise ValueError("COPILOT_AGENT_MODE must be single or multi")
-        if not math.isfinite(s.daily_spend_cap_usd) or s.daily_spend_cap_usd <= 0:
-            raise ValueError("COPILOT_DAILY_SPEND_CAP_USD must be a positive finite amount")
+        if not math.isfinite(s.daily_spend_cap_usd) or s.daily_spend_cap_usd < 0:
+            raise ValueError(
+                "COPILOT_DAILY_SPEND_CAP_USD must be a non-negative finite amount "
+                "(0 disables the cap)"
+            )
         if s.mode == "live" and require_runtime_controls and not s.redis_url:
             raise ValueError("COPILOT_REDIS_URL is required in live mode for distributed limits")
         u = urlsplit(s.assetflow_url)

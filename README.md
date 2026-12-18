@@ -26,7 +26,7 @@ Interpret “phases 2–5” as: **2 retrieval/corpus; 3 evidence/policy agents 
 | Human approval / reject / stale protection | Yes | Real API + DB test, UI tests, idempotent retry and ambiguous-response tests |
 | 50 cases (30 baseline + 20 stress), 40 retrieval queries, 10 unknown questions | Synthetic evaluation data + runner | Fixture harness executed; **not LLM accuracy evidence** |
 | Single / multi / no-retrieval ablation | Yes | Fixture execution proven; live model comparison pending |
-| Tokens / latency / cost | Usage trace + explicit-price calculation; Redis UTC-day reservation/settlement cap in live mode covers chat and embedding calls | Real Redis: 4/4 integration tests passed (shared concurrency/rate, chat/embedding spend reserve/settle, fail-closed without prices). Bounded live smoke stayed under the USD 1 cap; see accounting caveat below |
+| Tokens / latency / cost | Usage trace + explicit-price calculation; Redis UTC-day reservation/settlement cap in live mode covers chat and embedding calls | Real Redis: 4/4 integration tests passed (shared concurrency/rate, chat/embedding spend reserve/settle, fail-closed without prices). Bounded live smoke completed with the spend cap disabled; see accounting caveat below |
 | Docker / CI | Definitions included; CI has offline, real-Redis and disposable integration-probe jobs | All three jobs passed remotely at `6dd6c33` (run `50260548830`); later push status is recorded in `docs/VERIFICATION.md` and delivery notes |
 
 **No claim that multiple agents improve accuracy. No claim that citation existence proves entailment.**
@@ -44,7 +44,7 @@ python -m pip install -r requirements.lock
 python -m pip install --no-deps -e .
 npm ci --prefix ui
 npm run build --prefix ui
-python -m uvicorn audit_copilot.app:create_app --factory --host 0.0.0.0 --port 8000 --no-access-log
+python scripts/serve_live.py --host 127.0.0.1 --port 8000
 ```
 
 Open the service URL. In demo mode enter token **`demo`**, leave cycle **`demo-cycle`** and item **`demo-item`**, then investigate. Use the synthetic question **`approved transfer custody evidence effective dates physical presence`** for the positive `AWAITING_REVIEW` path; the prefilled question can produce the low-relevance refusal instead. Inspect the evidence and clauses, write a review note, then approve or reject. All changes affect only synthetic state, never AssetFlow. The fixture model deliberately makes a fixed demonstration proposal; **its outputs are not intelligent findings**.
@@ -67,7 +67,7 @@ These images were captured from the real review UI in demo mode (in-memory fixtu
 1. Review the companion changes in `backend/src/audits/`, Prisma schema/migration, and `src/components/dashboard/AuditCopilotPanel.tsx`. Back up/configure the target according to AssetFlow's normal deployment process. Apply the migration only to an explicitly approved development/staging DB. This implementation does not authorize production changes.
 2. Use an existing **ADMIN or ASSET_MANAGER** account. Signup still creates EMPLOYEE; promotion is a separate authorized step. No copilot service admin account is created.
 3. Provision a **dedicated local** PostgreSQL+pgvector database for policy chunks (not AssetFlow's production database). Apply `schema.sql` there. The Compose file can create local services with `COPILOT_DB_PASSWORD` supplied privately; do not run `down -v` on existing data.
-4. Configure `COPILOT_MODE=live`, the fixed `ASSETFLOW_URL` ending `/api`, `COPILOT_DATABASE_URL`, and provider keys privately from `.env.example`. `uvicorn --env-file .env ...` loads that file; the library itself does not automatically load it. Never put keys in Vite variables or send them in chat. Remote AssetFlow URLs require HTTPS; localhost and the explicit local Docker bridge are development exceptions.
+4. Configure `COPILOT_MODE=live`, the fixed `ASSETFLOW_URL` ending `/api`, `COPILOT_DATABASE_URL`, and provider keys privately from `.env.example`. `scripts/serve_live.py` loads `.env` automatically and selects a psycopg-compatible event loop on Windows; the library itself does not load `.env` automatically. Never put keys in Vite variables or send them in chat. Remote AssetFlow URLs require HTTPS; localhost and the explicit local Docker bridge are development exceptions.
 5. Replace the authored demo corpus with reviewed organizational clauses, retaining stable IDs/source/version. Ingest only when API costs and data egress are approved:
    ```bash
    python -m audit_copilot.ingest --allow-paid-embeddings
@@ -95,7 +95,7 @@ A production rollout additionally needs reviewed policies, live-provider accepta
 
 ### Operational limit configuration
 
-Live mode requires `COPILOT_REDIS_URL`. The global concurrency, per-user start window, and daily spend amount are atomically enforced with Redis Lua scripts in `audit_copilot/limits.py`; demo mode uses a clearly single-process in-memory limiter. Configure `COPILOT_DAILY_SPEND_CAP_USD` (default 1.0) and `COPILOT_PRICES_JSON` with verified per-million input/output chat rates **and** an `embedding_input_per_million` rate for each enabled provider. The default Gemini chat model is `gemini-3.5-flash-lite` and the default Gemini embedding model is `gemini-embedding-001` at 1536 dimensions. Example shape only (fill with current verified numeric rates privately; placeholders are not rates):
+Live mode requires `COPILOT_REDIS_URL`. The global concurrency, per-user start window, and daily spend amount are atomically enforced with Redis Lua scripts in `audit_copilot/limits.py`; demo mode uses a clearly single-process in-memory limiter. Configure `COPILOT_DAILY_SPEND_CAP_USD` (default 0 = disabled; spend is still recorded; set a positive amount to enforce a cap) and `COPILOT_PRICES_JSON` with verified per-million input/output chat rates **and** an `embedding_input_per_million` rate for each enabled provider. The default Gemini chat model is `gemini-3.5-flash-lite` and the default Gemini embedding model is `gemini-embedding-001` at 1536 dimensions. Example shape only (fill with current verified numeric rates privately; placeholders are not rates):
 
 ```json
 {"gemini":{"input_per_million":"VERIFIED_CHAT_INPUT_RATE","output_per_million":"VERIFIED_CHAT_OUTPUT_RATE","embedding_input_per_million":"VERIFIED_EMBEDDING_INPUT_RATE"}}
@@ -103,7 +103,7 @@ Live mode requires `COPILOT_REDIS_URL`. The global concurrency, per-user start w
 
 Replace all placeholders with numeric rates verified against the provider/model contracts before starting live mode. Missing chat or embedding prices fail closed before any request. Chat reservations include the configured output headroom (`maxOutputTokens` 8192 for Gemini, including thinking tokens with `thinkingLevel: minimal`); embedding reservations use a conservative character-based estimate and charge the full reservation when the API returns no embedding token count. HTTP 429 stops immediately with no retry or failover; only transient 5xx/transport errors receive bounded retries, with no automatic paid credit check.
 
-The limit is shared across service instances using the same Redis key prefix and UTC-day spend bucket. Keep Redis private, durable enough for the intended risk, and monitored. The app will not make live model requests if Redis or verified prices are missing. Usage and reservation fields are included in internal traces; prompts/secrets are not written into Redis. Free-tier billing is operator-confirmed and not invoice-verified; the conservative Redis cap may charge failed requests at their full reservation.
+The limit is shared across service instances using the same Redis key prefix and UTC-day spend bucket. Keep Redis private, durable enough for the intended risk, and monitored. The app will not make live model requests if Redis or verified prices are missing. With the cap disabled (`0`), Redis still tracks estimated spend but does not reject requests. Usage and reservation fields are included in internal traces; prompts/secrets are not written into Redis. Free-tier billing is operator-confirmed and not invoice-verified; the conservative Redis cap may charge failed requests at their full reservation.
 
 Before a live run, run the read-only readiness check. It loads `.env` if present, prints no secrets, and makes no paid calls:
 
@@ -119,7 +119,7 @@ After offline checks pass, the bounded synthetic live smoke is explicit opt-in:
 python scripts/run_live_smoke.py --allow-live-calls
 ```
 
-It requires live mode, Gemini chat and embedding providers, an empty fallback, single-agent mode, cap at or below USD 1, and valid prices/DB/model checks. It runs one retrieval, one synthetic investigation and the pre-model refusal checks, writes the ignored artifact `artifacts/live-smoke.json`, and prints a safe summary without secrets or prompts. On 2026-12-18 this completed with one investigation (`transferred` / proposed `MISSING`, 5 evidence items, 1 policy ref, 3 verified-provenance claims) and refusals `low_relevance`, `missing_policy_context`, and `empty_evidence` (0 model calls each). See `docs/VERIFICATION.md` for exact usage, latency and spend accounting.
+It requires live mode, Gemini chat and embedding providers, an empty fallback, single-agent mode, a valid non-negative cap (0 disables the cap), and valid prices/DB/model checks. It runs one retrieval, one synthetic investigation and the pre-model refusal checks, writes the ignored artifact `artifacts/live-smoke.json`, and prints a safe summary without secrets or prompts. On 2026-12-18 this completed with one investigation (`transferred` / proposed `MISSING`, 5 evidence items, 1 policy ref, 3 verified-provenance claims) and refusals `low_relevance`, `missing_policy_context`, and `empty_evidence` (0 model calls each). See `docs/VERIFICATION.md` for exact usage, latency and spend accounting.
 
 ## Testing
 

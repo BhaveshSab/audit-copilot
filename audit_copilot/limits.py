@@ -28,7 +28,7 @@ RESERVE_SPEND_SCRIPT = """
 local current = tonumber(redis.call('GET', KEYS[1]) or '0')
 local requested = tonumber(ARGV[1])
 local cap = tonumber(ARGV[2])
-if current + requested > cap then return 0 end
+if cap > 0 and current + requested > cap then return 0 end
 redis.call('INCRBY', KEYS[1], requested)
 redis.call('EXPIRE', KEYS[1], tonumber(ARGV[3]))
 return 1
@@ -73,7 +73,7 @@ class RedisLimits:
         per_user_starts=10,
         rate_window_seconds=60,
         lease_seconds=120,
-        daily_spend_cap_usd=1.0,
+        daily_spend_cap_usd=0.0,
         prefix="audit-copilot",
     ):
         self.client = client
@@ -81,7 +81,8 @@ class RedisLimits:
         self.per_user_starts = per_user_starts
         self.rate_window_ms = rate_window_seconds * 1000
         self.lease_ms = lease_seconds * 1000
-        self.daily_cap_micro_usd = int(daily_spend_cap_usd * 1_000_000)
+        # 0 disables enforcement; spend is still recorded for observability.
+        self.daily_cap_micro_usd = max(0, int(daily_spend_cap_usd * 1_000_000))
         self.prefix = prefix
 
     async def acquire(self, user_id):

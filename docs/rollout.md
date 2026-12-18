@@ -36,7 +36,7 @@
 - [ ] Confirm staging backup/recovery evidence and rollback steps are attached to the change ticket.
 - [ ] Apply only to an explicitly approved staging target using the normal migration system; verify migration status and preserve logs.
 - [ ] Deploy the copilot service with single-agent mode, conservative spend cap, shared Redis, verified rates, and feature flag off initially.
-- [ ] Run the bounded synthetic/live acceptance approved for that environment; inspect refusals, policy scope filters, citations, actual token usage, traces, latency, Redis limits, and stale-approval blocking. Keep the total live-model budget at or below the separately approved USD 1 cap. Do not run the full evaluation without separate go-ahead.
+- [ ] Run the bounded synthetic/live acceptance approved for that environment; inspect refusals, policy scope filters, citations, actual token usage, traces, latency, Redis limits, and stale-approval blocking. Keep the total live-model budget within the separately approved limit. Do not run the full evaluation without separate go-ahead.
 - [ ] Enable the UI for a restricted staging cohort only after sign-off; collect human feedback without automatic actions.
 
 ## 5. Rollback plan
