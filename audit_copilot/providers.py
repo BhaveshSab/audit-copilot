@@ -315,6 +315,58 @@ class LLM:
         reason = f": {last_detail}" if last_detail else ""
         raise ValueError(f"All configured providers exhausted{detail}{reason}")
 
+    async def verify(self):
+        """Check provider credentials and model access without generating text."""
+        providers = [self.s.provider] + (
+            [self.s.fallback]
+            if self.s.fallback and self.s.fallback != self.s.provider
+            else []
+        )
+        errors = {}
+        for provider in providers:
+            try:
+                model = await self._verify_provider(provider)
+                return {
+                    "verified": True,
+                    "provider": provider,
+                    "model": model,
+                    "errors": errors,
+                }
+            except Exception as exc:
+                errors[provider] = getattr(exc, "response", None) and getattr(
+                    exc.response, "status_code", type(exc).__name__
+                ) or type(exc).__name__
+        return {
+            "verified": False,
+            "provider": None,
+            "model": None,
+            "errors": errors,
+        }
+
+    async def _verify_provider(self, provider):
+        async with httpx.AsyncClient(timeout=5, transport=self.transport) as c:
+            if provider == "openai":
+                key = os.getenv("OPENAI_API_KEY", "")
+                if not key:
+                    raise ValueError("OPENAI_API_KEY missing")
+                model = self.s.openai_model
+                r = await c.get(
+                    f"https://api.openai.com/v1/models/{model}",
+                    headers={"Authorization": f"Bearer {key}"},
+                )
+                r.raise_for_status()
+                return model
+            key = os.getenv("GEMINI_API_KEY", "")
+            if not key:
+                raise ValueError("GEMINI_API_KEY missing")
+            model = self.s.gemini_model.removeprefix("models/")
+            r = await c.get(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{model}",
+                headers={"x-goog-api-key": key},
+            )
+            r.raise_for_status()
+            return model
+
     async def _call(self, provider, text, schema_json, adjudicator=False):
         openai_model = (
             os.getenv("OPENAI_ADJUDICATOR_MODEL", self.s.openai_model)

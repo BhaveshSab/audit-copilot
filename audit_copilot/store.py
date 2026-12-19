@@ -100,3 +100,19 @@ class Store:
                 "INSERT INTO event(finding_id,actor,state,at) VALUES(?,?,?,?)",
                 (fid, owner, state, time.time()),
             )
+
+    def delete(self, fid, owner):
+        """Delete one finding and its events for an admin cleanup path."""
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            r = db.execute(
+                "SELECT state FROM finding WHERE id=? AND owner=?",
+                (fid, owner),
+            ).fetchone()
+            if not r:
+                raise KeyError("Finding not found")
+            if r["state"] == "APPLYING":
+                raise StateConflict("Cannot delete a finding while an apply is in progress")
+            db.execute("DELETE FROM event WHERE finding_id=?", (fid,))
+            db.execute("DELETE FROM finding WHERE id=? AND owner=?", (fid, owner))
+        return {"deleted": True, "id": fid}

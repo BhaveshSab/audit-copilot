@@ -64,6 +64,37 @@ async def test_provider_contract(provider):
     assert llm.budget.usage[0]["cost_usd"] is None
 
 
+@pytest.mark.parametrize("provider", ["openai", "gemini"])
+async def test_verify_provider_metadata(provider):
+    def handle(req):
+        assert req.method == "GET"
+        assert "test-not-real" not in req.url.query.decode()
+        if provider == "openai":
+            assert req.headers["authorization"] == "Bearer test-not-real"
+            assert req.url.host == "api.openai.com"
+        else:
+            assert req.headers["x-goog-api-key"] == "test-not-real"
+            assert req.url.host == "generativelanguage.googleapis.com"
+        return httpx.Response(200, json={})
+
+    result = await LLM(
+        Settings(provider=provider), transport=httpx.MockTransport(handle)
+    ).verify()
+    assert result["verified"] is True
+    assert result["provider"] == provider
+
+
+async def test_verify_failure_is_reported_without_raising():
+    llm = LLM(
+        Settings(provider="gemini"),
+        transport=httpx.MockTransport(lambda req: httpx.Response(403, json={})),
+    )
+    result = await llm.verify()
+    assert result["verified"] is False
+    assert result["provider"] is None
+    assert result["errors"]["gemini"] == 403
+
+
 def test_strict_json_schema_keeps_structure_and_omits_limits():
     schema = strict_json_schema(Finding.model_json_schema())
     encoded = json.dumps(schema)

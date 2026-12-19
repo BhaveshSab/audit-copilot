@@ -140,9 +140,43 @@ def create_app(
     async def conflict(_, exc):
         return JSONResponse({"detail": str(exc)}, status_code=409)
 
+    llm_check = {"at": 0.0, "result": {"verified": False, "provider": None, "model": None}}
+    llm_check_lock = asyncio.Lock()
+
     @app.get("/health")
     async def health():
-        return {"status": "ok", "mode": s.mode, "agent_mode": s.agent_mode, "live_llm_verified": False}
+        verification = llm_check["result"]
+        if s.mode == "live":
+            async with llm_check_lock:
+                if time.monotonic() - llm_check["at"] >= 60:
+                    llm_instance = (
+                        llm_factory()
+                        if llm_factory
+                        else LLM(
+                            s,
+                            spend_limiter=shared_limits
+                            if isinstance(shared_limits, RedisLimits)
+                            else None,
+                        )
+                    )
+                    try:
+                        llm_check["result"] = await llm_instance.verify()
+                    except Exception:
+                        llm_check["result"] = {
+                            "verified": False,
+                            "provider": None,
+                            "model": None,
+                        }
+                    llm_check["at"] = time.monotonic()
+                verification = llm_check["result"]
+        return {
+            "status": "ok",
+            "mode": s.mode,
+            "agent_mode": s.agent_mode,
+            "live_llm_verified": bool(verification.get("verified")),
+            "live_llm_provider": verification.get("provider"),
+            "live_llm_model": verification.get("model"),
+        }
 
     @app.get("/api/findings")
     async def list_findings(c: Context = Depends(auth)):
@@ -207,6 +241,10 @@ def create_app(
     @app.get("/api/findings/{fid}")
     async def get_finding(fid: str, c: Context = Depends(auth)):
         return store.get(fid, c.user["id"])
+
+    @app.delete("/api/findings/{fid}")
+    async def delete_finding(fid: str, c: Context = Depends(auth)):
+        return store.delete(fid, c.user["id"])
 
     @app.post("/api/findings/{fid}/review")
     async def review(fid: str, req: Review, c: Context = Depends(auth)):
